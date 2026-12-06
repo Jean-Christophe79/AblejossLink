@@ -1,0 +1,64 @@
+# AblejossLink
+
+**Convertisseur de projets Ableton Live → [JossLink](https://github.com/Jean-Christophe79/JossLink)**, la boîte à rythme / séquenceur MIDI pour Android.
+
+AblejossLink tourne sur le Mac. Il lit un dossier de projets Ableton (une setlist : un projet par morceau) et fabrique un petit dossier à copier sur le téléphone ou la tablette : plus besoin d'y transférer les projets Ableton, souvent volumineux.
+
+*English below.*
+
+## Ce qu'il fait
+
+- **Avec un arrangement** : la piste **DRUM** (la boîte à rythme) devient un morceau JossLink — l'arrangement est découpé en séquences enchaînées comme dans Ableton. La piste **AUDIO TRACK** (le son joué en parallèle) est découpée à la bonne longueur, convertie en FLAC et placée au bon endroit.
+- **Sans arrangement** (clips de Session seulement) : chaque clip devient une séquence, en **mode session**. Les **follow actions** d'Ableton deviennent des enchaînements JossLink : « jouée 2 fois puis la suivante », « 1 fois puis Stop »… (Suivant, Précédent, Premier, Dernier, Saut et Stop sont repris).
+- **Vérifie la structure** de chaque projet (✓ / ⚠ / ✗) et laisse choisir la piste de la boîte à rythme, la piste audio et le découpage.
+- **Affectation des notes** : chaque note jouée dans Ableton (avec le nom de son pad dans le Drum Rack) est attribuée à un instrument JossLink. Proposée automatiquement, modifiable, mémorisée pour les morceaux suivants.
+- Crée la **setlist** JossLink dans l'ordre des projets.
+
+Les projets Ableton sont seulement lus, jamais modifiés.
+
+## Utilisation
+
+1. Télécharge `AblejossLink.zip` dans les [Releases](https://github.com/Jean-Christophe79/AblejossLink/releases), décompresse, range `AblejossLink.app` dans Applications.
+2. Premier lancement : **clic droit → Ouvrir** (l'appli n'est pas signée par Apple), puis confirmer.
+3. **Choisir le dossier…** : le dossier de la setlist (un projet Ableton par sous-dossier).
+4. Vérifie chaque projet, les pistes et les instruments.
+5. **Créer le dossier pour JossLink…** : un dossier « *setlist* - pour JossLink » est créé à côté, avec `Morceaux`, `Sons` et `Setlists`.
+6. Copie ces trois dossiers dans `Documents/JossLink` du téléphone ou de la tablette, puis dans JossLink : **Load → Setlists**.
+
+Structure attendue d'un projet : une piste MIDI **DRUM** (boîte à rythme) et une piste audio **AUDIO TRACK** (son en parallèle). Si les noms diffèrent, AblejossLink le signale et laisse choisir.
+
+## Configuration
+
+- macOS 11 ou plus récent, **Mac Apple Silicon** (M1, M2…). Java est inclus dans l'appli.
+- La conversion audio utilise `afconvert`, fourni avec macOS.
+
+## Compiler
+
+Il faut un JDK 17+ (celui d'Android Studio est utilisé par défaut, sinon `JAVA_HOME`).
+
+```bash
+./build.sh
+```
+
+Le dossier `shared/` contient le code de JossLink utilisé pour la conversion (lecture des projets Ableton, format des morceaux). Pour le mettre à jour depuis une copie de JossLink :
+
+```bash
+./sync_from_josslink.sh /chemin/vers/JossLink
+```
+
+---
+
+## English
+
+**AblejossLink** converts Ableton Live projects into songs for [JossLink](https://github.com/Jean-Christophe79/JossLink), the Android drum machine / MIDI sequencer. It runs on the Mac, reads a setlist folder (one Ableton project per song) and builds a small folder to copy to the phone or tablet.
+
+- **With an arrangement**: the **DRUM** track becomes a JossLink song (the arrangement is cut into chained sequences); the **AUDIO TRACK** is trimmed, converted to FLAC and placed in sync.
+- **Without an arrangement** (session clips only): each clip becomes a sequence in session mode, and Ableton **follow actions** become JossLink follow actions (play N times, then next / previous / first / last / jump / stop).
+- Checks each project's structure, lets you pick the tracks, and maps every drum note to a JossLink instrument (remembered for the next songs).
+- Ableton projects are only read, never modified. The user interface is in French.
+
+Download `AblejossLink.zip` from the [Releases](https://github.com/Jean-Christophe79/AblejossLink/releases) (Apple Silicon Mac, macOS 11+; first launch: right-click → Open). Build with `./build.sh` (JDK 17+).
+
+## Licence
+
+MIT — voir [LICENSE](LICENSE).
