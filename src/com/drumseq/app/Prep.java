@@ -69,6 +69,7 @@ public final class Prep {
     private final JCheckBox chain = new JCheckBox("Enchaîner les morceaux sans arrêt dans la setlist");
     private final JLabel status = new JLabel(" ");
     private final JButton exportBtn = new JButton("Créer le dossier pour JossLink…");
+    private final JButton sendBtn = new JButton("Envoyer vers l'appareil (USB)…");
     private File dir;
     private PrepProject cur;
     private boolean filling;
@@ -189,7 +190,13 @@ public final class Prep {
         bottom.add(status, BorderLayout.CENTER);
         exportBtn.setEnabled(false);
         exportBtn.addActionListener(e -> export());
-        bottom.add(exportBtn, BorderLayout.EAST);
+        sendBtn.setEnabled(false);
+        sendBtn.setToolTipText("Copie le dossier préparé dans JossLink sur le téléphone / la tablette, par câble USB");
+        sendBtn.addActionListener(e -> { if (dir != null) sendToDevice(outDir()); });
+        JPanel btns = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        btns.add(sendBtn);
+        btns.add(exportBtn);
+        bottom.add(btns, BorderLayout.EAST);
         frame.add(bottom, BorderLayout.SOUTH);
 
         frame.setSize(1150, 760);
@@ -291,6 +298,7 @@ public final class Prep {
                 status.setText(String.format(Locale.FRENCH, "%d projet(s) · %d à vérifier (⚠) · %d à corriger (✗)",
                         listModel.size(), warn, bad));
                 exportBtn.setEnabled(listModel.size() > bad);
+                sendBtn.setEnabled(outDir().isDirectory());
                 saveMap();
             }
         }.execute();
@@ -440,9 +448,12 @@ public final class Prep {
 
     // ------------------------------------------------------------------ création du dossier
 
+    /** Dossier préparé pour JossLink, à côté du dossier de la setlist. */
+    private File outDir() { return new File(dir.getParentFile(), dir.getName() + " - pour JossLink"); }
+
     private void export() {
         if (dir == null || listModel.isEmpty()) return;
-        final File out = new File(dir.getParentFile(), dir.getName() + " - pour JossLink");
+        final File out = outDir();
         if (out.exists()) {
             int r = JOptionPane.showConfirmDialog(frame, "Le dossier « " + out.getName() + " » existe déjà : "
                     + "les morceaux et les sons de même nom seront remplacés. Continuer ?", "AblejossLink",
@@ -466,6 +477,7 @@ public final class Prep {
             @Override
             protected void done() {
                 exportBtn.setEnabled(true);
+                sendBtn.setEnabled(out.isDirectory());
                 PrepExport.Report r;
                 try { r = get(); } catch (Exception e) {
                     status.setText("Erreur : " + e.getMessage());
@@ -482,19 +494,121 @@ public final class Prep {
         StringBuilder sb = new StringBuilder();
         for (String s : r.lines) sb.append(s).append('\n');
         sb.append("\nDossier créé :\n").append(out.getAbsolutePath()).append("\n\n")
-                .append("Copie son contenu (Morceaux, Sons, Setlists) dans le dossier « Documents/JossLink » ")
-                .append("du téléphone ou de la tablette, puis dans JossLink : Load → Setlists (live)…");
+                .append("Envoie-le par câble USB (bouton « Envoyer vers l'appareil »), ou copie le contenu de ")
+                .append("Morceaux, Sons et Setlists dans « Documents/JossLink » du téléphone ou de la tablette. ")
+                .append("Puis dans JossLink : Load → Setlists (live)…");
         JTextArea ta = new JTextArea(sb.toString());
         ta.setEditable(false);
         ta.setLineWrap(true);
         ta.setWrapStyleWord(true);
         JScrollPane sp = new JScrollPane(ta);
         sp.setPreferredSize(new Dimension(640, 380));
-        Object[] opts = {"Ouvrir dans le Finder", "Fermer"};
+        Object[] opts = {"Envoyer vers l'appareil (USB)…", "Ouvrir dans le Finder", "Fermer"};
         int c = JOptionPane.showOptionDialog(frame, sp, "AblejossLink", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.INFORMATION_MESSAGE, null, opts, opts[0]);
         if (c == 0) {
+            sendToDevice(out);
+        } else if (c == 1) {
             try { Desktop.getDesktop().open(out); } catch (Exception ignored) { }
         }
+    }
+
+    // ------------------------------------------------------------------ envoi vers l'appareil (USB)
+
+    /** Tâche en arrière-plan, puis suite dans l'interface (erreur : message). */
+    private <T> void background(String what, java.util.concurrent.Callable<T> job, java.util.function.Consumer<T> then) {
+        sendBtn.setEnabled(false);
+        exportBtn.setEnabled(false);
+        status.setText(what);
+        new SwingWorker<T, Void>() {
+            @Override protected T doInBackground() throws Exception { return job.call(); }
+
+            @Override
+            protected void done() {
+                exportBtn.setEnabled(dir != null && !listModel.isEmpty());
+                sendBtn.setEnabled(dir != null && outDir().isDirectory());
+                T v;
+                try {
+                    v = get();
+                } catch (Exception e) {
+                    Throwable t = e.getCause() != null ? e.getCause() : e;
+                    status.setText("Envoi impossible.");
+                    JOptionPane.showMessageDialog(frame, "Envoi impossible : " + t.getMessage(), "AblejossLink",
+                            JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+                then.accept(v);
+            }
+        }.execute();
+    }
+
+    private void sendToDevice(final File out) {
+        if (!out.isDirectory()) {
+            JOptionPane.showMessageDialog(frame, "Crée d'abord le dossier pour JossLink.", "AblejossLink",
+                    JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        final String adb = PrepSend.findAdb();
+        if (adb == null) {
+            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur ce Mac.\n\n"
+                    + "Installe Android Studio, ou dans le Terminal : brew install android-platform-tools\n"
+                    + "Sinon, copie le dossier à la main (Android File Transfer, OpenMTP…).",
+                    "AblejossLink", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        background("Recherche de l'appareil…", () -> PrepSend.devices(adb), list -> {
+            List<PrepSend.Device> ok = new ArrayList<>();
+            boolean unauthorized = false;
+            for (PrepSend.Device d : list) {
+                if (d.state.equals("device")) ok.add(d);
+                else if (d.state.equals("unauthorized")) unauthorized = true;
+            }
+            if (ok.isEmpty()) {
+                status.setText("Aucun appareil prêt.");
+                JOptionPane.showMessageDialog(frame, unauthorized
+                        ? "L'appareil est branché mais n'a pas encore autorisé ce Mac.\n\n"
+                        + "Déverrouille-le : à la question « Autoriser le débogage USB ? », coche "
+                        + "« Toujours autoriser » puis Autoriser. Puis réessaie."
+                        : "Aucun téléphone ni tablette trouvé.\n\n"
+                        + "1. Branche l'appareil en USB et déverrouille-le.\n"
+                        + "2. Active le « débogage USB » (une seule fois) : Paramètres → À propos du téléphone → "
+                        + "Informations sur le logiciel → touche 7 fois « Numéro de version » ; puis Paramètres → "
+                        + "Options de développement → Débogage USB.\n"
+                        + "3. Accepte « Autoriser le débogage USB ? » sur l'appareil, puis réessaie.",
+                        "AblejossLink", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            PrepSend.Device dev = ok.get(0);
+            if (ok.size() > 1) {
+                Object c = JOptionPane.showInputDialog(frame, "Envoyer vers quel appareil ?", "AblejossLink",
+                        JOptionPane.QUESTION_MESSAGE, null, ok.toArray(), ok.get(0));
+                if (c == null) { status.setText(" "); return; }
+                dev = (PrepSend.Device) c;
+            }
+            final PrepSend.Device d = dev;
+            background("Recherche du dossier JossLink sur « " + d.label + " »…",
+                    () -> PrepSend.findRoot(adb, d.serial), root -> {
+                        String r = root;
+                        if (r == null) {
+                            int c = JOptionPane.showConfirmDialog(frame, "Pas de dossier JossLink trouvé sur « " + d.label
+                                    + " ».\n\nLe créer dans « Documents/JossLink » ?\n(Dans JossLink : Config → Dossier "
+                                    + "d'enregistrement → choisis ce dossier.)", "AblejossLink", JOptionPane.OK_CANCEL_OPTION);
+                            if (c != JOptionPane.OK_OPTION) { status.setText(" "); return; }
+                            r = PrepSend.DEFAULT_ROOT;
+                        }
+                        final String rr = r;
+                        final List<String> last = new ArrayList<>();
+                        background("Envoi vers « " + d.label + " »…", () -> PrepSend.send(adb, d.serial, rr, out, msg ->
+                                SwingUtilities.invokeLater(() -> status.setText("Envoi : " + msg))), n -> {
+                            status.setText(String.format(Locale.FRENCH, "%d fichier(s) envoyé(s) vers %s", n, d.label));
+                            JOptionPane.showMessageDialog(frame, String.format(Locale.FRENCH,
+                                    "✓ %d fichier(s) envoyé(s) vers « %s »\ndans %s.\n\n"
+                                    + "Dans JossLink : Load → Setlists (live)… → %s\n\n"
+                                    + "Rien d'autre n'a été effacé sur l'appareil.",
+                                    n, d.label, rr.replace("/sdcard/", ""), dir.getName()),
+                                    "AblejossLink", JOptionPane.INFORMATION_MESSAGE);
+                        });
+                    });
+        });
     }
 }
