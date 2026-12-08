@@ -328,6 +328,40 @@ final class PrepSend {
         return out;
     }
 
+    /** Contenu d'un fichier texte de l'appareil. */
+    static String pullText(String adb, String serial, String remote, File tmpDir) throws Exception {
+        File f = File.createTempFile("pull", ".json", tmpDir);
+        try {
+            run(adb, 120, "-s", serial, "pull", remote, f.getAbsolutePath());
+            return read(f);
+        } finally {
+            f.delete();
+        }
+    }
+
+    /** Envoie un fichier du Mac vers l'appareil (le dossier doit exister). */
+    static void push(String adb, String serial, File local, String remote) throws Exception {
+        run(adb, 600, "-s", serial, "push", local.getAbsolutePath(), remote);
+    }
+
+    /** Empreintes MD5 des fichiers « names » du dossier « dir » de l'appareil (nom → empreinte). */
+    static java.util.Map<String, String> md5s(String adb, String serial, String dir, java.util.Collection<String> names)
+            throws Exception {
+        java.util.Map<String, String> out = new java.util.HashMap<>();
+        List<String> all = new ArrayList<>(names);
+        for (int i = 0; i < all.size(); i += 40) {
+            StringBuilder cmd = new StringBuilder("cd ").append(q(dir)).append(" && md5sum");
+            for (String n : all.subList(i, Math.min(all.size(), i + 40))) cmd.append(' ').append(q(n));
+            cmd.append(" 2>/dev/null");
+            for (String line : shell(adb, serial, 120, cmd.toString()).split("\n")) {
+                line = line.replace("\r", "");
+                int sp = line.indexOf("  ");
+                if (sp == 32) out.put(line.substring(sp + 2), line.substring(0, 32));
+            }
+        }
+        return out;
+    }
+
     /** Chemin entre apostrophes pour le shell de l'appareil. */
     private static String q(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 

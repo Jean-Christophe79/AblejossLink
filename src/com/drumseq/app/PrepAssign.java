@@ -23,7 +23,7 @@ final class PrepAssign {
      * Instruments libres essayés ensuite : les instruments 19–32 et les percussions d'abord,
      * les éléments de base (Kick, Snare, Hats) en dernier.
      */
-    private static final int[] SPARE = {31, 30, 29, 28, 25, 26, 24, 27, 23, 22, 21, 20, 19, 18,
+    static final int[] SPARE = {31, 30, 29, 28, 25, 26, 24, 27, 23, 22, 21, 20, 19, 18,
             9, 10, 16, 15, 14, 13, 17, 8, 7, 6, 12, 4, 11, 5, 2, 3, 1, 0};
 
     /**

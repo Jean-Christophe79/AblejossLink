@@ -32,6 +32,8 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 
 **Un seul morceau** (nouveau ou retouché) : choisis-le dans la liste puis **« Ce morceau seul : créer et envoyer… »**. Seul ce morceau est recréé et envoyé (remplacé sur l'appareil après confirmation s'il y est déjà), et ajouté à la setlist de l'appareil s'il n'y est pas ; rien d'autre n'est touché.
 
+**Une ligne = un son (appareil)…** : pour le live, chaque son de la setlist prend **la même ligne dans tous les morceaux**, et la table de mixage de JossLink (un niveau par ligne) se règle une fois pour toute la setlist. AblejossLink lit les morceaux **sur l'appareil** (avec tes retouches), reconnaît chaque son par son contenu (le même sample copié dans plusieurs morceaux est un seul son), montre le kit standard proposé puis, après confirmation, déplace les lignes et renvoie les morceaux. Une **sauvegarde** des morceaux de l'appareil est faite avant, dans `Sauvegardes appareil/<date>` du dossier pour JossLink. Le kit est gardé (`kit-setlist.json`) : les morceaux créés ensuite s'y rangent automatiquement.
+
 Structure attendue d'un projet : une piste MIDI **DRUM** (boîte à rythme) et une piste audio **AUDIO TRACK** (son en parallèle). Si les noms diffèrent, AblejossLink le signale et laisse choisir.
 
 ## Configuration

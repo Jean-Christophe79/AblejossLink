@@ -3,11 +3,18 @@ package org.json;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** Version Mac minimale de org.json.JSONObject : ce dont JossLink a besoin pour écrire ses fichiers. */
+/** Version Mac minimale de org.json.JSONObject : ce dont JossLink a besoin pour lire et écrire ses fichiers. */
 public class JSONObject {
     final Map<String, Object> map = new LinkedHashMap<>();
 
     public JSONObject() { }
+
+    /** Lit un objet JSON. */
+    public JSONObject(String json) throws JSONException {
+        Object v = new JSONParser(json).parseAll();
+        if (!(v instanceof JSONObject)) throw new JSONException("JSON : un objet { … } est attendu");
+        map.putAll(((JSONObject) v).map);
+    }
 
     public JSONObject put(String k, Object v) throws JSONException {
         if (k == null) throw new JSONException("clé nulle");

@@ -8,9 +8,11 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -53,6 +55,9 @@ final class PrepExport {
         sl.chain = chain;
         Set<String> usedSounds = new HashSet<>();
         int i = 0, kept = 0;
+        // kit standard de la setlist (une ligne = un son) : les morceaux créés s'y rangent
+        File kitFile = new File(outRoot, "kit-setlist.json");
+        PrepHarmony.SetKit setKit = kitFile.isFile() ? PrepHarmony.SetKit.load(kitFile) : null;
         for (PrepProject pp : projects) {
             i++;
             if (only != null && !only.contains(pp)) {
@@ -71,6 +76,22 @@ final class PrepExport {
             try {
                 List<String> warn = new ArrayList<>();
                 Song s = build(pp, pp.rowOfNote(), pp.useSample, soundsDir, usedSounds, warn);
+                int[] shown = pp.rowOfNote();
+                if (setKit != null) {
+                    Map<String, Song> one = new HashMap<>();
+                    one.put("x", s);
+                    PrepHarmony.Plan hp = PrepHarmony.plan(one, setKit,
+                            n -> PrepHarmony.md5(new File(soundsDir, n)));
+                    int[] mv = hp.moves.get("x");
+                    PrepHarmony.apply(s, mv, hp.set.kit);
+                    shown = shown.clone();
+                    for (int n = 0; n < shown.length; n++)
+                        if (shown[n] >= 0 && shown[n] < mv.length && mv[shown[n]] >= 0) shown[n] = mv[shown[n]];
+                    for (String n : hp.notes) warn.add(n);
+                    setKit = hp.set;
+                    setKit.save(kitFile);
+                    warn.add("rangé selon le kit de la setlist (une ligne = un son)");
+                }
                 File f = new File(songsDir, cleanName(s.name) + ".json");
                 Files.write(f.toPath(), s.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
                 sl.songs.add(folder + "/" + cleanName(s.name));
@@ -83,7 +104,7 @@ final class PrepExport {
                         (fol > 0 ? ", " + fol + " enchaînement(s)" : "") + (smp > 0 ? ", " + smp + " sample(s) du projet" : ""),
                         s.clips.isEmpty() ? "" : ", " + s.clips.size() + " son(s) audio"));
                 for (String w : warn) rep.lines.add("    ⚠ " + w);
-                for (String c : recap(pp, s, pp.rowOfNote())) rep.lines.add("      " + c);
+                for (String c : recap(pp, s, shown)) rep.lines.add("      " + c);
             } catch (Exception e) {
                 rep.failed++;
                 rep.lines.add("✗ " + pp.name + " : " + e.getMessage());

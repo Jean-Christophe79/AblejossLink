@@ -76,6 +76,7 @@ public final class Prep {
     private final JButton exportBtn = new JButton("Créer le dossier pour JossLink…");
     private final JButton sendBtn = new JButton("Envoyer vers l'appareil (USB)…");
     private final JButton oneBtn = new JButton("Ce morceau seul : créer et envoyer…");
+    private final JButton kitBtn = new JButton("Une ligne = un son (appareil)…");
     private File dir;
     private PrepProject cur;
     private boolean filling;
@@ -270,7 +271,7 @@ public final class Prep {
         chain.addActionListener(e -> prefs.putBoolean("chain", chain.isSelected()));
         bottom.add(chain, BorderLayout.WEST);
         bottom.add(status, BorderLayout.CENTER);
-        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
         exportBtn.addActionListener(e -> export());
         sendBtn.setEnabled(false);
         sendBtn.setToolTipText("Copie le dossier préparé dans JossLink sur le téléphone / la tablette, par câble USB");
@@ -279,7 +280,12 @@ public final class Prep {
         oneBtn.setToolTipText("Crée seulement le morceau choisi dans la liste et l'envoie seul vers l'appareil "
                 + "(ajouté à la setlist) ; les autres morceaux ne sont pas touchés");
         oneBtn.addActionListener(e -> sendOne());
+        kitBtn.setEnabled(false);
+        kitBtn.setToolTipText("Sur l'appareil : chaque son a la même ligne dans tous les morceaux de la setlist "
+                + "(tes retouches sont gardées) — la table de mixage de JossLink règle chaque son une fois pour toutes");
+        kitBtn.addActionListener(e -> harmonizeDevice());
         JPanel btns = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        btns.add(kitBtn);
         btns.add(oneBtn);
         btns.add(sendBtn);
         btns.add(exportBtn);
@@ -375,7 +381,7 @@ public final class Prep {
         listModel.clear();
         cur = null;
         select(null);
-        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
         final List<File> files = findProjects(d);
         if (files.isEmpty()) {
             status.setText("Aucun projet Ableton (.als) dans ce dossier.");
@@ -413,7 +419,7 @@ public final class Prep {
                 }
                 status.setText(String.format(Locale.FRENCH, "%d projet(s) · %d à vérifier (⚠) · %d à corriger (✗)",
                         listModel.size(), warn, bad));
-                exportBtn.setEnabled(listModel.size() > bad); oneBtn.setEnabled(exportBtn.isEnabled());
+                exportBtn.setEnabled(listModel.size() > bad); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
                 sendBtn.setEnabled(outDir().isDirectory());
                 List<PrepProject> news = newProjects();
                 if (!news.isEmpty()) SwingUtilities.invokeLater(() -> offerNew(news));
@@ -871,7 +877,7 @@ public final class Prep {
         final File out = outDir();
         final List<PrepProject> ps = new ArrayList<>();
         for (int i = 0; i < listModel.size(); i++) ps.add(listModel.get(i));
-        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
         new SwingWorker<PrepExport.Report, String>() {
             @Override
             protected PrepExport.Report doInBackground() {
@@ -883,7 +889,7 @@ public final class Prep {
 
             @Override
             protected void done() {
-                exportBtn.setEnabled(true); oneBtn.setEnabled(exportBtn.isEnabled());
+                exportBtn.setEnabled(true); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
                 sendBtn.setEnabled(out.isDirectory());
                 PrepExport.Report r;
                 try { r = get(); } catch (Exception e) {
@@ -930,22 +936,22 @@ public final class Prep {
     /** Tâche en arrière-plan, puis suite dans l'interface (erreur : message). */
     private <T> void background(String what, java.util.concurrent.Callable<T> job, java.util.function.Consumer<T> then) {
         sendBtn.setEnabled(false);
-        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
         status.setText(what);
         new SwingWorker<T, Void>() {
             @Override protected T doInBackground() throws Exception { return job.call(); }
 
             @Override
             protected void done() {
-                exportBtn.setEnabled(dir != null && !listModel.isEmpty()); oneBtn.setEnabled(exportBtn.isEnabled());
+                exportBtn.setEnabled(dir != null && !listModel.isEmpty()); oneBtn.setEnabled(exportBtn.isEnabled()); kitBtn.setEnabled(dir != null);
                 sendBtn.setEnabled(dir != null && outDir().isDirectory());
                 T v;
                 try {
                     v = get();
                 } catch (Exception e) {
                     Throwable t = e.getCause() != null ? e.getCause() : e;
-                    status.setText("Envoi impossible.");
-                    JOptionPane.showMessageDialog(frame, "Envoi impossible : " + t.getMessage(), "AblejossLink",
+                    status.setText("Impossible : " + t.getMessage());
+                    JOptionPane.showMessageDialog(frame, "Impossible : " + t.getMessage(), "AblejossLink",
                             JOptionPane.ERROR_MESSAGE);
                     return;
                 }
@@ -1088,5 +1094,185 @@ public final class Prep {
         if (r != JOptionPane.OK_OPTION) return null;
         for (JCheckBox c : boxes) if (c.isSelected()) replace.add((String) c.getClientProperty("rel"));
         return replace;
+    }
+
+    // ------------------------------------------------------------------ une ligne = un son (setlist de l'appareil)
+
+    private interface DeviceTask { void run(String adb, PrepSend.Device d, String root); }
+
+    /** Trouve l'appareil branché et son dossier JossLink, puis lance « task » (messages d'aide sinon). */
+    private void withDevice(DeviceTask task) {
+        final String adb = PrepSend.findAdb();
+        if (adb == null) {
+            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur ce Mac.\n\n"
+                    + "Installe Android Studio, ou dans le Terminal : brew install android-platform-tools",
+                    "AblejossLink", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        background("Recherche de l'appareil…", () -> PrepSend.devices(adb), list -> {
+            List<PrepSend.Device> ok = new ArrayList<>();
+            for (PrepSend.Device d : list) if (d.state.equals("device")) ok.add(d);
+            if (ok.isEmpty()) {
+                status.setText("Aucun appareil prêt.");
+                JOptionPane.showMessageDialog(frame, "Aucun téléphone ni tablette prêt : branche-le en USB, "
+                        + "déverrouille-le et autorise ce Mac (débogage USB).", "AblejossLink",
+                        JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+            PrepSend.Device dev = ok.get(0);
+            if (ok.size() > 1) {
+                Object c = JOptionPane.showInputDialog(frame, "Quel appareil ?", "AblejossLink",
+                        JOptionPane.QUESTION_MESSAGE, null, ok.toArray(), ok.get(0));
+                if (c == null) { status.setText(" "); return; }
+                dev = (PrepSend.Device) c;
+            }
+            final PrepSend.Device d = dev;
+            background("Recherche du dossier JossLink sur « " + d.label + " »…",
+                    () -> PrepSend.findRoot(adb, d.serial), root -> {
+                        if (root == null) {
+                            status.setText("Pas de dossier JossLink sur « " + d.label + " ».");
+                            return;
+                        }
+                        task.run(adb, d, root);
+                    });
+        });
+    }
+
+    /** Kit standard de la setlist (une ligne = un son), gardé à côté des morceaux préparés. */
+    private File kitFile() { return new File(outDir(), "kit-setlist.json"); }
+
+    /** Ce qui a été lu sur l'appareil pour l'harmoniser. */
+    private static final class DeviceSet {
+        final Map<String, Song> songs = new java.util.LinkedHashMap<>();
+        final List<String> missing = new ArrayList<>(), changed = new ArrayList<>();
+        PrepHarmony.Plan plan;
+        File backup;
+        String setlistName;
+    }
+
+    private void harmonizeDevice() {
+        if (dir == null) return;
+        withDevice((adb, d, root) -> background("Lecture des morceaux de « " + d.label + " »…",
+                () -> readDevice(adb, d.serial, root), ds -> previewHarmony(adb, d, root, ds)));
+    }
+
+    /** Récupère la setlist et ses morceaux sur l'appareil (copie de sauvegarde sur le Mac), et prépare le kit. */
+    private DeviceSet readDevice(String adb, String serial, String root) throws Exception {
+        DeviceSet ds = new DeviceSet();
+        ds.setlistName = PrepExport.cleanName(dir.getName());
+        File tmp = java.nio.file.Files.createTempDirectory("ablejoss").toFile();
+        try {
+            String slText;
+            try {
+                slText = PrepSend.pullText(adb, serial, root + "/Setlists/" + ds.setlistName + ".json", tmp);
+            } catch (Exception e) {
+                throw new Exception("la setlist « " + ds.setlistName + " » n'est pas sur l'appareil.");
+            }
+            Setlist sl = PrepSend.parseSetlist(slText);
+            ds.backup = new File(outDir(), "Sauvegardes appareil/" + new java.text.SimpleDateFormat(
+                    "yyyy-MM-dd HH'h'mm ss", Locale.FRENCH).format(new java.util.Date()));
+            java.util.Set<String> samples = new java.util.TreeSet<>();
+            for (String rel : sl.songs) {
+                String text;
+                try {
+                    text = PrepSend.pullText(adb, serial, root + "/Morceaux/" + rel + ".json", tmp);
+                } catch (Exception e) {
+                    ds.missing.add(rel);
+                    continue;
+                }
+                File b = new File(ds.backup, "Morceaux/" + rel + ".json");
+                b.getParentFile().mkdirs();
+                java.nio.file.Files.write(b.toPath(), text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                Song s = Song.fromJson(new org.json.JSONObject(text));
+                ds.songs.put(rel, s);
+                for (int r = 0; r < Kit.SIZE; r++) if (s.kit.hasSample(r)) samples.add(s.kit.samples[r]);
+            }
+            File sb = new File(ds.backup, "Setlists/" + ds.setlistName + ".json");
+            sb.getParentFile().mkdirs();
+            java.nio.file.Files.write(sb.toPath(), slText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if (ds.songs.isEmpty()) throw new Exception("aucun morceau de la setlist trouvé sur l'appareil.");
+            Map<String, String> hash = PrepSend.md5s(adb, serial, root + "/Sons", samples);
+            ds.plan = PrepHarmony.plan(ds.songs, PrepHarmony.SetKit.load(kitFile()), hash::get);
+            for (Map.Entry<String, Song> e : ds.songs.entrySet())
+                if (PrepHarmony.changes(e.getValue(), ds.plan.moves.get(e.getKey()), ds.plan.set.kit))
+                    ds.changed.add(e.getKey());
+            return ds;
+        } finally {
+            File[] fs = tmp.listFiles();
+            if (fs != null) for (File f : fs) f.delete();
+            tmp.delete();
+        }
+    }
+
+    private void previewHarmony(String adb, PrepSend.Device d, String root, DeviceSet ds) {
+        StringBuilder b = new StringBuilder();
+        b.append("Kit de la setlist « ").append(ds.setlistName).append(" » : chaque son a sa ligne, ")
+                .append("la même dans tous les morceaux.\n\n");
+        for (String l : PrepHarmony.describe(ds.plan)) b.append(l).append('\n');
+        if (!ds.plan.notes.isEmpty()) {
+            b.append('\n');
+            for (String n : ds.plan.notes) b.append("• ").append(n).append('\n');
+        }
+        b.append(String.format(Locale.FRENCH, "%n%d morceau(x) sur %d à modifier sur « %s » ", ds.changed.size(),
+                ds.songs.size(), d.label)).append("(lignes déplacées, kit commun) ; les notes, les blocs et tes ")
+                .append("retouches sont gardés.\n");
+        for (String m : ds.missing) b.append("• absent de l'appareil, ignoré : ").append(Setlist.title(m)).append('\n');
+        b.append("\nSauvegarde des morceaux de l'appareil, avant toute modification :\n")
+                .append(ds.backup.getAbsolutePath()).append("\n\n")
+                .append("AVANT d'appliquer : dans JossLink, enregistre ton travail.\n")
+                .append("APRÈS : recharge la setlist (Load → Setlists) et n'enregistre pas un morceau qui était ouvert ")
+                .append("avant ; règle une fois la table de mixage (les sons ont changé de ligne).");
+        JTextArea ta = new JTextArea(b.toString());
+        ta.setEditable(false);
+        ta.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        JScrollPane sp = new JScrollPane(ta);
+        sp.setPreferredSize(new Dimension(760, 520));
+        if (ds.changed.isEmpty()) {
+            JOptionPane.showMessageDialog(frame, sp, "Déjà harmonisée", JOptionPane.INFORMATION_MESSAGE);
+            status.setText("La setlist de l'appareil est déjà harmonisée.");
+            return;
+        }
+        Object[] opts = {"Appliquer sur « " + d.label + " »", "Annuler"};
+        int c = JOptionPane.showOptionDialog(frame, sp, "Une ligne = un son", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.QUESTION_MESSAGE, null, opts, opts[1]);
+        if (c != 0) { status.setText(" "); return; }
+        background("Harmonisation sur « " + d.label + " »…", () -> applyDevice(adb, d.serial, root, ds), n -> {
+            status.setText(String.format(Locale.FRENCH, "Setlist harmonisée : %d morceau(x) modifié(s).", n));
+            JOptionPane.showMessageDialog(frame, String.format(Locale.FRENCH,
+                    "✓ %d morceau(x) harmonisé(s) sur « %s ».%n%nDans JossLink : Load → Setlists → %s, "
+                            + "puis règle la table de mixage une fois : chaque réglage vaut pour toute la setlist."
+                            + "%n%nSauvegarde (morceaux d'avant) :%n%s",
+                    n, d.label, ds.setlistName, ds.backup.getAbsolutePath()),
+                    "AblejossLink", JOptionPane.INFORMATION_MESSAGE);
+        });
+    }
+
+    /** Réorganise et renvoie les morceaux modifiés ; met aussi à jour les copies du dossier pour JossLink. */
+    private int applyDevice(String adb, String serial, String root, DeviceSet ds) throws Exception {
+        File tmp = java.nio.file.Files.createTempDirectory("ablejoss").toFile();
+        int n = 0;
+        try {
+            for (String rel : ds.changed) {
+                Song s = ds.songs.get(rel);
+                PrepHarmony.apply(s, ds.plan.moves.get(rel), ds.plan.set.kit);
+                byte[] json = s.toJson().toString(2).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                File f = new File(tmp, "song" + n + ".json");
+                java.nio.file.Files.write(f.toPath(), json);
+                final int k = n + 1;
+                SwingUtilities.invokeLater(() -> status.setText(String.format(Locale.FRENCH, "Harmonisation %d/%d · %s",
+                        k, ds.changed.size(), Setlist.title(rel))));
+                PrepSend.push(adb, serial, f, root + "/Morceaux/" + rel + ".json");
+                File local = new File(outDir(), "Morceaux/" + rel + ".json");
+                if (local.isFile()) java.nio.file.Files.write(local.toPath(), json);
+                n++;
+            }
+            outDir().mkdirs();
+            ds.plan.set.save(kitFile());
+            return n;
+        } finally {
+            File[] fs = tmp.listFiles();
+            if (fs != null) for (File f : fs) f.delete();
+            tmp.delete();
+        }
     }
 }
