@@ -207,7 +207,7 @@ public final class Prep {
         table.setRowHeight(24);
         JComboBox<String> inst = new JComboBox<>(instrumentChoices());
         // point vert : instrument JossLink qu'aucune autre note de ce morceau n'utilise encore
-        inst.setMaximumRowCount(Kit.SIZE + 1);
+        inst.setMaximumRowCount(Math.min(Kit.SIZE + 1, 24));
         final javax.swing.Icon freeDot = new DotIcon(new Color(0x2E9D3A)), noDot = new DotIcon(null);
         inst.setRenderer(new DefaultListCellRenderer() {
             @Override

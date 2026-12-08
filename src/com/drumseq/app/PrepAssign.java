@@ -19,27 +19,35 @@ import java.util.Map;
 final class PrepAssign {
     private PrepAssign() { }
 
-    /** Instruments libres essayés ensuite : les percussions d'abord, les éléments de base (Kick, Snare, Hats) en dernier. */
-    private static final int[] SPARE = {9, 10, 16, 15, 14, 13, 17, 8, 7, 6, 12, 4, 11, 5, 2, 3, 1, 0};
+    /**
+     * Instruments libres essayés ensuite : les instruments 19–32 et les percussions d'abord,
+     * les éléments de base (Kick, Snare, Hats) en dernier.
+     */
+    private static final int[] SPARE = {31, 30, 29, 28, 25, 26, 24, 27, 23, 22, 21, 20, 19, 18,
+            9, 10, 16, 15, 14, 13, 17, 8, 7, 6, 12, 4, 11, 5, 2, 3, 1, 0};
 
-    /** Instruments proches, essayés en premier quand celui du pad est déjà pris (numéros du kit par défaut). */
+    /**
+     * Instruments proches, essayés en premier quand celui du pad est déjà pris (numéros du kit par défaut :
+     * 18 Kick 2, 19 Snare 2, 20 Snare 3, 21–23 Toms 2, 24 Crash 2, 25 China, 26 Ride Bell, 27 Pedal HH,
+     * 28 Low Conga, 29 Agogo, 30 Bongo, 31 Wood Block).
+     */
     private static int[] related(String fam) {
         if (fam == null) return new int[0];
         switch (fam) {
-            case "kick": return new int[]{6, 10, 17};             // toms graves, conga
-            case "snare": return new int[]{12, 4, 16};            // rim shot, clap, claves
-            case "clap": return new int[]{12, 1, 16};
-            case "rim": return new int[]{16, 1, 4};
-            case "chat": return new int[]{15, 14, 2};             // shaker, tambourin, HH open
-            case "ohat": return new int[]{3, 14, 5};
-            case "crash": return new int[]{11};
-            case "ride": return new int[]{5, 13};
+            case "kick": return new int[]{18, 6, 10, 17};         // Kick 2, toms graves, conga
+            case "snare": return new int[]{19, 20, 12, 4, 16};    // Snare 2 et 3, rim shot, clap, claves
+            case "clap": return new int[]{12, 19, 16};
+            case "rim": return new int[]{16, 20, 1, 4};
+            case "chat": return new int[]{27, 15, 14, 2};         // Pedal HH, shaker, tambourin, HH open
+            case "ohat": return new int[]{3, 27, 14, 5};
+            case "crash": return new int[]{24, 25, 11};           // Crash 2, China, ride
+            case "ride": return new int[]{26, 5, 13};             // Ride Bell
             case "tom": case "tomL": case "tomM": case "tomH": case "timL": case "timH":
-                return new int[]{6, 7, 8, 10, 9, 17};
-            case "conga": case "bongo": return new int[]{17, 9, 10, 8};
+                return new int[]{6, 7, 8, 21, 22, 23, 10, 9, 17};
+            case "conga": case "bongo": return new int[]{28, 30, 17, 9, 10, 8};
             case "tamb": case "shaker": return new int[]{15, 14, 3};
-            case "cowbell": case "agogo": return new int[]{13, 16, 9};
-            case "clave": return new int[]{16, 12};
+            case "cowbell": case "agogo": return new int[]{29, 13, 16, 9};
+            case "clave": return new int[]{16, 31, 12};
             default: return new int[0];
         }
     }
@@ -263,7 +271,7 @@ final class PrepAssign {
                     int alt = -1;
                     for (int c : related(family(pads.get(n), n))) if (c < Kit.SIZE && !taken[c]) { alt = c; break; }
                     if (alt < 0) for (int c : SPARE) if (c < Kit.SIZE && !taken[c]) { alt = c; break; }
-                    if (alt >= 0) r = alt; // sinon (plus de 18 pads) : on regroupe
+                    if (alt >= 0) r = alt; // sinon (plus de 32 pads) : on regroupe
                 }
                 p.map[n] = r;
                 if (r >= 0) {
