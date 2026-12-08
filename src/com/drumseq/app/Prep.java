@@ -75,6 +75,7 @@ public final class Prep {
     private final JLabel status = new JLabel(" ");
     private final JButton exportBtn = new JButton("Créer le dossier pour JossLink…");
     private final JButton sendBtn = new JButton("Envoyer vers l'appareil (USB)…");
+    private final JButton oneBtn = new JButton("Ce morceau seul : créer et envoyer…");
     private File dir;
     private PrepProject cur;
     private boolean filling;
@@ -269,12 +270,17 @@ public final class Prep {
         chain.addActionListener(e -> prefs.putBoolean("chain", chain.isSelected()));
         bottom.add(chain, BorderLayout.WEST);
         bottom.add(status, BorderLayout.CENTER);
-        exportBtn.setEnabled(false);
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
         exportBtn.addActionListener(e -> export());
         sendBtn.setEnabled(false);
         sendBtn.setToolTipText("Copie le dossier préparé dans JossLink sur le téléphone / la tablette, par câble USB");
-        sendBtn.addActionListener(e -> { if (dir != null) sendToDevice(outDir()); });
+        sendBtn.addActionListener(e -> { if (dir != null) sendToDevice(outDir(), null); });
+        oneBtn.setEnabled(false);
+        oneBtn.setToolTipText("Crée seulement le morceau choisi dans la liste et l'envoie seul vers l'appareil "
+                + "(ajouté à la setlist) ; les autres morceaux ne sont pas touchés");
+        oneBtn.addActionListener(e -> sendOne());
         JPanel btns = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        btns.add(oneBtn);
         btns.add(sendBtn);
         btns.add(exportBtn);
         bottom.add(btns, BorderLayout.EAST);
@@ -369,7 +375,7 @@ public final class Prep {
         listModel.clear();
         cur = null;
         select(null);
-        exportBtn.setEnabled(false);
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
         final List<File> files = findProjects(d);
         if (files.isEmpty()) {
             status.setText("Aucun projet Ableton (.als) dans ce dossier.");
@@ -407,7 +413,7 @@ public final class Prep {
                 }
                 status.setText(String.format(Locale.FRENCH, "%d projet(s) · %d à vérifier (⚠) · %d à corriger (✗)",
                         listModel.size(), warn, bad));
-                exportBtn.setEnabled(listModel.size() > bad);
+                exportBtn.setEnabled(listModel.size() > bad); oneBtn.setEnabled(exportBtn.isEnabled());
                 sendBtn.setEnabled(outDir().isDirectory());
                 List<PrepProject> news = newProjects();
                 if (!news.isEmpty()) SwingUtilities.invokeLater(() -> offerNew(news));
@@ -472,7 +478,7 @@ public final class Prep {
         Object[] o2 = {"Créer " + (news.size() > 1 ? "ces morceaux" : "ce morceau") + " et l'envoyer…", "Vérifier d'abord"};
         int c2 = JOptionPane.showOptionDialog(frame, sp, "Calé sur tes autres morceaux", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.INFORMATION_MESSAGE, null, o2, o2[0]);
-        if (c2 == 0) export(new java.util.HashSet<>(news));
+        if (c2 == 0) export(new java.util.HashSet<>(news), false);
         else status.setText("Vérifie, puis « Créer le dossier pour JossLink… » → seulement les nouveaux.");
     }
 
@@ -824,8 +830,8 @@ public final class Prep {
             int c = JOptionPane.showOptionDialog(frame, "Le dossier « " + outDir().getName() + " » contient déjà "
                             + "les autres morceaux.\n\nNe créer que les nouveaux ? (les autres restent tels quels)",
                     "AblejossLink", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]);
-            if (c == 0) export(new java.util.HashSet<>(news));
-            else if (c == 1) export(null);
+            if (c == 0) export(new java.util.HashSet<>(news), false);
+            else if (c == 1) export(null, false);
             return;
         }
         if (outDir().exists()) {
@@ -834,15 +840,38 @@ public final class Prep {
                     + "Continuer ?", "AblejossLink", JOptionPane.OK_CANCEL_OPTION);
             if (r != JOptionPane.OK_OPTION) return;
         }
-        export(null);
+        export(null, false);
+    }
+
+    /** Chemin du morceau d'un projet dans le dossier pour JossLink et sur l'appareil : « setlist/morceau ». */
+    private String relOf(PrepProject p) {
+        return PrepExport.cleanName(dir.getName()) + "/" + PrepExport.cleanName(p.name);
+    }
+
+    /** Le morceau choisi dans la liste, seul : créé dans le dossier pour JossLink puis envoyé seul vers l'appareil. */
+    private void sendOne() {
+        if (dir == null || cur == null) return;
+        if (cur.project == null || cur.drum == null || cur.level() >= 2) {
+            JOptionPane.showMessageDialog(frame, "« " + cur.name + " » est à corriger d'abord (voir ✗).",
+                    "AblejossLink", JOptionPane.WARNING_MESSAGE);
+            return;
+        }
+        if (table != null && table.isEditing()) table.getCellEditor().stopCellEditing();
+        int c = JOptionPane.showConfirmDialog(frame, "Créer « " + cur.name + " » seul et l'envoyer vers l'appareil ?\n\n"
+                        + "• Seul ce morceau est (re)créé dans le dossier pour JossLink, avec les instruments du tableau.\n"
+                        + "• Seul lui part vers l'appareil, avec ses sons, et il est ajouté à la setlist s'il n'y est pas.\n"
+                        + "• Les autres morceaux, ici et sur l'appareil, ne sont pas touchés.",
+                "Ce morceau seul", JOptionPane.OK_CANCEL_OPTION);
+        if (c != JOptionPane.OK_OPTION) return;
+        export(java.util.Collections.singleton(cur), true);
     }
 
     /** Crée le dossier pour JossLink : tous les morceaux, ou seulement « only ». */
-    private void export(final java.util.Set<PrepProject> only) {
+    private void export(final java.util.Set<PrepProject> only, final boolean sendAfter) {
         final File out = outDir();
         final List<PrepProject> ps = new ArrayList<>();
         for (int i = 0; i < listModel.size(); i++) ps.add(listModel.get(i));
-        exportBtn.setEnabled(false);
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
         new SwingWorker<PrepExport.Report, String>() {
             @Override
             protected PrepExport.Report doInBackground() {
@@ -854,7 +883,7 @@ public final class Prep {
 
             @Override
             protected void done() {
-                exportBtn.setEnabled(true);
+                exportBtn.setEnabled(true); oneBtn.setEnabled(exportBtn.isEnabled());
                 sendBtn.setEnabled(out.isDirectory());
                 PrepExport.Report r;
                 try { r = get(); } catch (Exception e) {
@@ -863,6 +892,10 @@ public final class Prep {
                 }
                 status.setText(String.format(Locale.FRENCH, "%d morceau(x) prêt(s)%s", r.songs,
                         r.failed > 0 ? " · " + r.failed + " ignoré(s)" : ""));
+                if (sendAfter && r.songs > 0 && only != null && only.size() == 1) {
+                    sendToDevice(out, relOf(only.iterator().next()));
+                    return;
+                }
                 showReport(r, out);
             }
         }.execute();
@@ -886,7 +919,7 @@ public final class Prep {
         int c = JOptionPane.showOptionDialog(frame, sp, "AblejossLink", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.INFORMATION_MESSAGE, null, opts, opts[0]);
         if (c == 0) {
-            sendToDevice(out);
+            sendToDevice(out, null);
         } else if (c == 1) {
             try { Desktop.getDesktop().open(out); } catch (Exception ignored) { }
         }
@@ -897,14 +930,14 @@ public final class Prep {
     /** Tâche en arrière-plan, puis suite dans l'interface (erreur : message). */
     private <T> void background(String what, java.util.concurrent.Callable<T> job, java.util.function.Consumer<T> then) {
         sendBtn.setEnabled(false);
-        exportBtn.setEnabled(false);
+        exportBtn.setEnabled(false); oneBtn.setEnabled(exportBtn.isEnabled());
         status.setText(what);
         new SwingWorker<T, Void>() {
             @Override protected T doInBackground() throws Exception { return job.call(); }
 
             @Override
             protected void done() {
-                exportBtn.setEnabled(dir != null && !listModel.isEmpty());
+                exportBtn.setEnabled(dir != null && !listModel.isEmpty()); oneBtn.setEnabled(exportBtn.isEnabled());
                 sendBtn.setEnabled(dir != null && outDir().isDirectory());
                 T v;
                 try {
@@ -921,7 +954,8 @@ public final class Prep {
         }.execute();
     }
 
-    private void sendToDevice(final File out) {
+    /** only != null : n'envoyer que ce morceau (« setlist/morceau »). */
+    private void sendToDevice(final File out, final String only) {
         if (!out.isDirectory()) {
             JOptionPane.showMessageDialog(frame, "Crée d'abord le dossier pour JossLink.", "AblejossLink",
                     JOptionPane.INFORMATION_MESSAGE);
@@ -978,9 +1012,27 @@ public final class Prep {
                         final String rr = r;
                         background("Comparaison avec « " + d.label + " »…",
                                 () -> PrepSend.plan(adb, d.serial, rr, out), plan -> {
-                            java.util.Set<String> replace = chooseReplace(plan, d.label);
-                            if (replace == null) { status.setText(" "); return; }
+                            final java.util.Set<String> replace;
+                            if (only != null) {
+                                if (!plan.songFiles.containsKey(only)) {
+                                    status.setText("Morceau introuvable dans le dossier pour JossLink.");
+                                    return;
+                                }
+                                if (plan.existingSongs.contains(only) && JOptionPane.showConfirmDialog(frame,
+                                        "« " + Setlist.title(only) + " » est déjà sur « " + d.label + " ».\n\n"
+                                                + "Le remplacer par cette version ? Les retouches faites dans JossLink "
+                                                + "sur ce morceau seront perdues.", "AblejossLink",
+                                        JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+                                    status.setText(" ");
+                                    return;
+                                }
+                                replace = java.util.Collections.singleton(only);
+                            } else {
+                                replace = chooseReplace(plan, d.label);
+                                if (replace == null) { status.setText(" "); return; }
+                            }
                             background("Envoi vers « " + d.label + " »…", () -> PrepSend.send(adb, d.serial, plan, replace,
+                                    only == null ? null : replace,
                                     msg -> SwingUtilities.invokeLater(() -> status.setText("Envoi : " + msg))), res -> {
                                 StringBuilder b = new StringBuilder();
                                 b.append(String.format(Locale.FRENCH, "✓ Envoyé vers « %s » (%s) :\n\n", d.label,

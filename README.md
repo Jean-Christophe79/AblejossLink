@@ -30,6 +30,8 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 
 **Ajouter un morceau à une setlist déjà convertie** : mets le nouveau projet Ableton dans le dossier de la setlist et rouvre-le dans AblejossLink. Il repère le morceau qui n'est pas encore dans le dossier pour JossLink et propose de le traiter seul : ses instruments sont calés sur ceux des autres morceaux (qui ne changent pas), seul ce morceau est créé, et à l'envoi seul lui part vers l'appareil, ajouté à la setlist.
 
+**Un seul morceau** (nouveau ou retouché) : choisis-le dans la liste puis **« Ce morceau seul : créer et envoyer… »**. Seul ce morceau est recréé et envoyé (remplacé sur l'appareil après confirmation s'il y est déjà), et ajouté à la setlist de l'appareil s'il n'y est pas ; rien d'autre n'est touché.
+
 Structure attendue d'un projet : une piste MIDI **DRUM** (boîte à rythme) et une piste audio **AUDIO TRACK** (son en parallèle). Si les noms diffèrent, AblejossLink le signale et laisse choisir.
 
 ## Configuration
@@ -61,7 +63,7 @@ Le dossier `shared/` contient le code de JossLink utilisé pour la conversion (l
 - **Without an arrangement** (session clips only): each clip becomes a sequence in session mode, and Ableton **follow actions** become JossLink follow actions (play N times, then next / previous / first / last / jump / stop).
 - Checks each project's structure, lets you pick the tracks, and maps every drum note to a JossLink instrument (remembered for the next songs).
 - Sends to the phone / tablet over USB in one click (needs USB debugging and `adb`): new songs are added (and inserted into the device's setlist), songs already on the device are kept as they are unless you tick them to be replaced, and nothing is deleted.
-- Adding a song to an already converted setlist: AblejossLink spots it, maps its pads like the other songs (left untouched), creates and sends only that song.
+- Adding a song to an already converted setlist: AblejossLink spots it, maps its pads like the other songs (left untouched), creates and sends only that song. « Ce morceau seul » does the same for any song picked in the list (new or already converted).
 - Ableton projects are only read, never modified. The user interface is in French.
 
 Download `AblejossLink.zip` from the [Releases](https://github.com/Jean-Christophe79/AblejossLink/releases) (Apple Silicon Mac, macOS 11+; first launch: right-click → Open). Build with `./build.sh` (JDK 17+).

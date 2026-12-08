@@ -146,13 +146,24 @@ final class PrepSend {
      */
     static Result send(String adb, String serial, Plan p, java.util.Set<String> replace, Consumer<String> progress)
             throws Exception {
+        return send(adb, serial, p, replace, null, progress);
+    }
+
+    /**
+     * only != null : n'envoie que ces morceaux (« dossier/nom »), remplacés s'ils sont déjà sur l'appareil,
+     * avec leurs sons, et les ajoute à la setlist de l'appareil s'ils n'y sont pas. Rien d'autre ne part.
+     */
+    static Result send(String adb, String serial, Plan p, java.util.Set<String> replace, java.util.Set<String> only,
+                       Consumer<String> progress) throws Exception {
         Result res = new Result();
+        if (only != null) replace = only;
         String root = p.root;
         List<String[]> jobs = new ArrayList<>(); // {fichier local, chemin distant}
         List<String> sentText = new ArrayList<>();
         for (java.util.Map.Entry<String, File> e : p.songFiles.entrySet()) {
             String rel = e.getKey();
             boolean isNew = p.newSongs.contains(rel);
+            if (only != null && !only.contains(rel)) continue;
             if (!isNew && !replace.contains(rel)) continue;
             if (isNew) res.added++;
             else res.replaced++;
@@ -164,7 +175,7 @@ final class PrepSend {
             boolean used = false;
             String esc = f.getName().replace("\\", "\\\\").replace("\"", "\\\"");
             for (String t : sentText) if (t.contains(esc)) { used = true; break; }
-            if (!p.remote.contains(dst) || used) {
+            if (used || (only == null && !p.remote.contains(dst))) {
                 jobs.add(new String[]{f.getAbsolutePath(), dst});
                 res.sounds++;
             }
@@ -174,7 +185,19 @@ final class PrepSend {
             for (File f : files(new File(p.out, "Setlists"), ".json")) {
                 String dst = root + "/Setlists/" + f.getName();
                 Setlist local = parseSetlist(read(f));
+                if (only != null) { // la setlist ne garde que les morceaux qui seront sur l'appareil
+                    List<String> keep = new ArrayList<>();
+                    for (String s : local.songs)
+                        if (only.contains(s) || p.remote.contains(root + "/Morceaux/" + s + ".json")) keep.add(s);
+                    local.songs.clear();
+                    local.songs.addAll(keep);
+                }
                 if (!p.remote.contains(dst)) {
+                    if (only != null) {
+                        File mine = new File(tmp, f.getName());
+                        java.nio.file.Files.write(mine.toPath(), local.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
+                        jobs.add(new String[]{mine.getAbsolutePath(), dst});
+                    } else
                     jobs.add(new String[]{f.getAbsolutePath(), dst});
                     res.setlistNotes.add("setlist « " + local.name + " » créée");
                     continue;
@@ -182,7 +205,8 @@ final class PrepSend {
                 File got = new File(tmp, "remote-" + f.getName());
                 run(adb, 60, "-s", serial, "pull", dst, got.getAbsolutePath());
                 Setlist dev = parseSetlist(read(got));
-                List<String> added = mergeNew(dev.songs, local.songs, p.newSongs);
+                List<String> added = mergeNew(dev.songs, local.songs,
+                        only != null ? new ArrayList<>(only) : p.newSongs);
                 if (added.isEmpty()) {
                     res.setlistNotes.add("setlist « " + dev.name + " » laissée telle quelle");
                     continue;
