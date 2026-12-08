@@ -24,9 +24,11 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 3. **Choisir le dossier…** : le dossier de la setlist (un projet Ableton par sous-dossier).
 4. Vérifie chaque projet, les pistes et les instruments.
 5. **Créer le dossier pour JossLink…** : un dossier « *setlist* - pour JossLink » est créé à côté, avec `Morceaux`, `Sons` et `Setlists`.
-6. **Envoyer vers l'appareil (USB)…** : branche le téléphone ou la tablette, et AblejossLink copie tout au bon endroit (dans le dossier JossLink de l'appareil). Seuls les fichiers de même nom sont remplacés : rien d'autre n'est effacé. Il faut le « débogage USB » activé sur l'appareil (Paramètres → À propos → Informations sur le logiciel → toucher 7 fois « Numéro de version », puis Options de développement → Débogage USB) et l'outil `adb` sur le Mac (fourni avec Android Studio, ou `brew install android-platform-tools`).
+6. **Envoyer vers l'appareil (USB)…** : branche le téléphone ou la tablette, et AblejossLink compare avec ce qui est déjà sur l'appareil : les **nouveaux morceaux** sont envoyés et ajoutés à la setlist de l'appareil (à leur place dans l'ordre), les morceaux **déjà présents restent tels quels** (tu as pu les retoucher dans JossLink) sauf ceux que tu coches pour les remplacer, et une setlist déjà présente n'est jamais écrasée. Rien n'est effacé. Il faut le « débogage USB » activé sur l'appareil (Paramètres → À propos → Informations sur le logiciel → toucher 7 fois « Numéro de version », puis Options de développement → Débogage USB) et l'outil `adb` sur le Mac (fourni avec Android Studio, ou `brew install android-platform-tools`).
    Sans câble ni `adb` : copie le contenu de `Morceaux`, `Sons` et `Setlists` dans `Documents/JossLink` de l'appareil (Android File Transfer, OpenMTP…).
 7. Dans JossLink : **Load → Setlists**.
+
+**Ajouter un morceau à une setlist déjà convertie** : mets le nouveau projet Ableton dans le dossier de la setlist et rouvre-le dans AblejossLink. Il repère le morceau qui n'est pas encore dans le dossier pour JossLink et propose de le traiter seul : ses instruments sont calés sur ceux des autres morceaux (qui ne changent pas), seul ce morceau est créé, et à l'envoi seul lui part vers l'appareil, ajouté à la setlist.
 
 Structure attendue d'un projet : une piste MIDI **DRUM** (boîte à rythme) et une piste audio **AUDIO TRACK** (son en parallèle). Si les noms diffèrent, AblejossLink le signale et laisse choisir.
 
@@ -58,7 +60,8 @@ Le dossier `shared/` contient le code de JossLink utilisé pour la conversion (l
 - **With an arrangement**: the **DRUM** track becomes a JossLink song (the arrangement is cut into chained sequences); the **AUDIO TRACK** is trimmed, converted to FLAC and placed in sync.
 - **Without an arrangement** (session clips only): each clip becomes a sequence in session mode, and Ableton **follow actions** become JossLink follow actions (play N times, then next / previous / first / last / jump / stop).
 - Checks each project's structure, lets you pick the tracks, and maps every drum note to a JossLink instrument (remembered for the next songs).
-- Sends everything to the phone / tablet over USB in one click (needs USB debugging and `adb`), without deleting anything else on the device.
+- Sends to the phone / tablet over USB in one click (needs USB debugging and `adb`): new songs are added (and inserted into the device's setlist), songs already on the device are kept as they are unless you tick them to be replaced, and nothing is deleted.
+- Adding a song to an already converted setlist: AblejossLink spots it, maps its pads like the other songs (left untouched), creates and sends only that song.
 - Ableton projects are only read, never modified. The user interface is in French.
 
 Download `AblejossLink.zip` from the [Releases](https://github.com/Jean-Christophe79/AblejossLink/releases) (Apple Silicon Mac, macOS 11+; first launch: right-click → Open). Build with `./build.sh` (JDK 17+).

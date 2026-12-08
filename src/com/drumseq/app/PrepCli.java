@@ -18,19 +18,24 @@ public final class PrepCli {
             for (String s : p.report()) System.out.println("  " + s);
         }
         Kit kit = Kit.defaults();
-        int[] map = new int[128];
-        java.util.Arrays.fill(map, -2);
+        boolean smp = a.length > 2 && a[2].equals("--samples"); // samples du projet partout
         for (PrepProject p : ps) {
+            if (p.project == null) continue;
+            PrepAssign.assign(p, kit, new java.util.HashMap<>());
+            if (smp) java.util.Arrays.fill(p.useSample, true);
             Map<Integer, String> pads = p.padNames();
+            System.out.println("== instruments de " + p.name);
             for (Map.Entry<Integer, Integer> e : p.usage().entrySet()) {
                 int n = e.getKey();
-                if (map[n] == -2) map[n] = AlsImport.guessRow(pads.get(n), n, kit);
                 System.out.println("  note " + n + " (" + pads.get(n) + ", " + e.getValue() + " coups) → "
-                        + (map[n] >= 0 ? kit.names[map[n]] : "—"));
+                        + (p.map[n] >= 0 ? kit.names[p.map[n]] : "—"));
             }
         }
-        for (int i = 0; i < 128; i++) if (map[i] == -2) map[i] = -1;
-        PrepExport.Report r = PrepExport.run(ps, map, new File(a[1]), dir.getName(), false, System.out::println);
+        if (java.util.Arrays.asList(a).contains("--harmonize")) {
+            System.out.println("== harmonisation");
+            for (String d : PrepAssign.harmonize(ps, kit, new java.util.HashMap<>())) System.out.println("  ≠ " + d);
+        }
+        PrepExport.Report r = PrepExport.run(ps, new File(a[1]), dir.getName(), false, System.out::println);
         for (String s : r.lines) System.out.println(s);
     }
 }

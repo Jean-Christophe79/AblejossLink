@@ -27,11 +27,26 @@ final class PrepProject {
     AlsProject.Track drum;
     AlsProject.Track audio; // null = pas de piste audio
     int how = AlsImport.EXACT;
+    /** Note jouée dans Ableton → instrument JossLink de ce morceau (-1 = ignorée, -2 = pas encore attribuée). */
+    final int[] map = new int[128];
+    /** Notes dont l'instrument joue le sample du pad d'Ableton, dans ce morceau. */
+    final boolean[] useSample = new boolean[128];
+    /** Instrument samplé : joué en MIDI par la boîte à rythme si une sortie est branchée (1 = oui, 0 = non, -1 = par défaut). */
+    final int[] midi = new int[128];
 
     PrepProject(File als) {
         this.als = als;
         String n = als.getName();
         name = n.toLowerCase(Locale.ROOT).endsWith(".als") ? n.substring(0, n.length() - 4) : n;
+        java.util.Arrays.fill(map, -2);
+        java.util.Arrays.fill(midi, -1);
+    }
+
+    /** Instrument de chaque note pour la conversion (les notes pas encore attribuées sont ignorées). */
+    int[] rowOfNote() {
+        int[] m = new int[128];
+        for (int i = 0; i < 128; i++) m[i] = map[i] == -2 ? -1 : map[i];
+        return m;
     }
 
     File dir() { return als.getParentFile(); }
@@ -147,19 +162,59 @@ final class PrepProject {
 
     Map<Integer, String> padNames() { return drum == null ? Collections.<Integer, String>emptyMap() : AlsImport.padNames(drum); }
 
+    /** Note → pad du Drum Rack de la piste de la boîte à rythme (avec son sample éventuel). */
+    Map<Integer, AlsProject.Pad> pads() { return drum == null ? Collections.<Integer, AlsProject.Pad>emptyMap() : AlsImport.pads(drum); }
+
     // ------------------------------------------------------------------ fichier audio d'un clip
 
     /** Le fichier joué par un clip audio : chemin enregistré, sinon relatif au projet, sinon cherché dans le projet. */
-    File source(AlsProject.Clip c) {
-        if (!c.absFile.isEmpty()) {
-            File f = new File(c.absFile);
+    File source(AlsProject.Clip c) { return resolve(c.absFile, c.file); }
+
+    /** État du sample d'un pad : pas de sample, utilisable, fichier introuvable, protégé par Ableton. */
+    static final int SAMPLE_NONE = 0, SAMPLE_OK = 1, SAMPLE_MISSING = 2, SAMPLE_PROTECTED = 3;
+    private final Map<AlsProject.Pad, Integer> sampleStates = new java.util.HashMap<>();
+
+    int sampleState(AlsProject.Pad p) {
+        if (p == null || !p.hasSample()) return SAMPLE_NONE;
+        Integer st = sampleStates.get(p);
+        if (st == null) {
+            File f = padSample(p);
+            st = f == null ? SAMPLE_MISSING : isProtected(f) ? SAMPLE_PROTECTED : SAMPLE_OK;
+            sampleStates.put(p, st);
+        }
+        return st;
+    }
+
+    /**
+     * Sample des bibliothèques d'Ableton (Core Library, Packs) : le son est chiffré (bloc « able »),
+     * seul Live sait le lire. On ne l'exporte pas.
+     */
+    static boolean isProtected(File f) {
+        byte[] h = new byte[64];
+        int n;
+        try (InputStream in = new FileInputStream(f)) {
+            n = in.read(h);
+        } catch (Exception e) {
+            return false;
+        }
+        String head = new String(h, 0, Math.max(0, n), java.nio.charset.StandardCharsets.ISO_8859_1);
+        return head.startsWith("FORM") && head.contains("able");
+    }
+
+    /** Le fichier du sample d'un pad du Drum Rack, ou null (pas de sample, ou fichier introuvable). */
+    File padSample(AlsProject.Pad p) { return p == null || !p.hasSample() ? null : resolve(p.sampleAbs, p.sampleFile); }
+
+    /** Chemin absolu enregistré, sinon relatif au projet, sinon cherché dans le dossier du projet. */
+    File resolve(String abs, String rel) {
+        if (!abs.isEmpty()) {
+            File f = new File(abs);
             if (f.isFile()) return f;
         }
-        if (!c.file.isEmpty()) {
-            File f = new File(dir(), c.file);
+        if (!rel.isEmpty()) {
+            File f = new File(dir(), rel);
             if (f.isFile()) return f;
         }
-        String base = new File(!c.file.isEmpty() ? c.file : c.absFile).getName();
+        String base = new File(!rel.isEmpty() ? rel : abs).getName();
         return base.isEmpty() ? null : find(dir(), base, 4);
     }
 

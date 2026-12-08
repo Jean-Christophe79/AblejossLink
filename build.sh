@@ -51,9 +51,9 @@ chmod +x "$C/MacOS/AblejossLink"
 ICONSET=build/icon.iconset
 mkdir -p "$ICONSET"
 for s in 16 32 128 256 512; do
-  sips -z $s $s icon/logo_512.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z $s $s icon/logo_1024.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
   d=$((s * 2))
-  [ $d -le 512 ] && sips -z $d $d icon/logo_512.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+  sips -z $d $d icon/logo_1024.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
 done
 iconutil -c icns "$ICONSET" -o "$C/Resources/icon.icns"
 

@@ -20,6 +20,8 @@ import java.util.Map;
 import java.util.prefs.Preferences;
 
 import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
 import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.DefaultListModel;
@@ -53,8 +55,10 @@ public final class Prep {
     private static final int[] HOW_VAL = {AlsImport.EXACT, AlsImport.SIMPLE, AlsImport.PARTS};
 
     private final Preferences prefs = Preferences.userNodeForPackage(Prep.class);
-    /** Note jouée dans Ableton → instrument JossLink (-1 = ignorée, -2 = pas encore vue). Commun à tous les projets. */
-    private final int[] map = new int[128];
+    /** Choix faits à la main : nom du pad d'Ableton → instrument JossLink, repris dans les autres morceaux. */
+    private final Map<String, Integer> remembered = new java.util.HashMap<>();
+    /** Anciennes cases « Sample du projet » (communes à tous les morceaux) : point de départ des morceaux pas encore vus. */
+    private final boolean[] oldSamples = new boolean[128];
 
     private final JFrame frame = new JFrame("AblejossLink");
     private final JLabel dirLbl = new JLabel();
@@ -66,6 +70,7 @@ public final class Prep {
     private final JComboBox<String> audioBox = new JComboBox<>();
     private final JComboBox<String> howBox = new JComboBox<>(HOW);
     private final NotesModel notes = new NotesModel();
+    private JTable table;
     private final JCheckBox chain = new JCheckBox("Enchaîner les morceaux sans arrêt dans la setlist");
     private final JLabel status = new JLabel(" ");
     private final JButton exportBtn = new JButton("Créer le dossier pour JossLink…");
@@ -81,7 +86,8 @@ public final class Prep {
     }
 
     private void show(File start) {
-        loadMap();
+        loadNames();
+        loadSamples();
         frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         frame.setLayout(new BorderLayout(8, 8));
         frame.getRootPane().setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
@@ -160,16 +166,91 @@ public final class Prep {
         howBox.addActionListener(e -> onChoice());
 
         JPanel tablePanel = new JPanel(new BorderLayout(4, 4));
-        tablePanel.add(new JLabel("<html><b>Instruments</b> — pour chaque note jouée dans Ableton, l'instrument "
-                + "JossLink (gardé pour tous les morceaux) :</html>"), BorderLayout.NORTH);
-        JTable table = new JTable(notes);
+        JPanel tableTop = new JPanel(new BorderLayout(8, 0));
+        tableTop.add(new JLabel("<html><b>Instruments</b> — pour chaque note jouée dans Ableton, l'instrument "
+                + "JossLink (un seul pad par instrument tant qu'il en reste de libres), ou coche « Sample du projet » "
+                + "pour jouer le sample du pad d'Ableton. Tes choix sont repris pour les pads de même nom "
+                + "dans les autres morceaux.</html>"), BorderLayout.CENTER);
+        JButton again = new JButton("Proposer à nouveau");
+        again.setToolTipText("Refait l'attribution automatique des instruments de ce morceau");
+        again.addActionListener(e -> reassign());
+        JButton harmo = new JButton("Harmoniser tous les morceaux…");
+        harmo.setToolTipText("Un même pad d'Ableton va sur le même instrument JossLink dans tous les morceaux");
+        harmo.addActionListener(e -> harmonizeAll());
+        JPanel tableBtns = new JPanel(new java.awt.GridLayout(2, 1, 0, 4));
+        tableBtns.add(again);
+        tableBtns.add(harmo);
+        tableTop.add(tableBtns, BorderLayout.EAST);
+        tablePanel.add(tableTop, BorderLayout.NORTH);
+        final JTable table = new JTable(notes);
+        this.table = table;
+        table.getTableHeader().setReorderingAllowed(false); // un clic sur l'en-tête « tout » ne déplace pas la colonne
+        // case « Tout » dans l'en-tête de la colonne des samples
+        final javax.swing.JCheckBox all = new javax.swing.JCheckBox("Sample du projet (tout)");
+        all.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+        all.setOpaque(false);
+        table.getColumnModel().getColumn(4).setHeaderRenderer((t, v, sel, foc, r, c) -> {
+            all.setSelected(notes.allChecked());
+            all.setEnabled(notes.anySample());
+            return all;
+        });
+        table.getTableHeader().addMouseListener(new java.awt.event.MouseAdapter() {
+            @Override
+            public void mouseClicked(java.awt.event.MouseEvent e) {
+                if (table.columnAtPoint(e.getPoint()) == 4 && notes.anySample()) {
+                    notes.checkAll(!notes.allChecked());
+                    table.getTableHeader().repaint();
+                }
+            }
+        });
+        notes.addTableModelListener(e -> table.getTableHeader().repaint());
         table.setRowHeight(24);
         JComboBox<String> inst = new JComboBox<>(instrumentChoices());
+        // point vert : instrument JossLink qu'aucune autre note de ce morceau n'utilise encore
+        inst.setMaximumRowCount(Kit.SIZE + 1);
+        final javax.swing.Icon freeDot = new DotIcon(new Color(0x2E9D3A)), noDot = new DotIcon(null);
+        inst.setRenderer(new DefaultListCellRenderer() {
+            @Override
+            public Component getListCellRendererComponent(JList<?> l, Object v, int i, boolean sel, boolean foc) {
+                super.getListCellRendererComponent(l, v, i, sel, foc);
+                int row = rowOfChoice(String.valueOf(v));
+                boolean[] used = notes.usedRows(table.getEditingRow());
+                setIcon(row >= 0 && !used[row] ? freeDot : noDot);
+                return this;
+            }
+        });
         table.getColumnModel().getColumn(3).setCellEditor(new DefaultCellEditor(inst));
         table.getColumnModel().getColumn(0).setPreferredWidth(70);
         table.getColumnModel().getColumn(1).setPreferredWidth(200);
         table.getColumnModel().getColumn(2).setPreferredWidth(60);
-        table.getColumnModel().getColumn(3).setPreferredWidth(200);
+        table.getColumnModel().getColumn(3).setPreferredWidth(170);
+        table.getColumnModel().getColumn(4).setPreferredWidth(170);
+        table.getColumnModel().getColumn(5).setPreferredWidth(150);
+        table.getTableHeader().setToolTipText("MIDI si sortie détectée : l'instrument est joué par la boîte à rythme "
+                + "quand une sortie MIDI est branchée, sinon par le sample");
+        final javax.swing.JCheckBox cellBox = new javax.swing.JCheckBox();
+        cellBox.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+        final javax.swing.table.DefaultTableCellRenderer cellText = new javax.swing.table.DefaultTableCellRenderer();
+        cellText.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+        javax.swing.table.TableCellRenderer boxRenderer = (t, v, sel, foc, r, c) -> {
+            if (v instanceof Boolean) {
+                cellBox.setSelected((Boolean) v);
+                cellBox.setOpaque(true);
+                cellBox.setBackground(sel ? t.getSelectionBackground() : t.getBackground());
+                return cellBox;
+            }
+            java.awt.Component comp = cellText.getTableCellRendererComponent(t, v, sel, foc, r, c);
+            if (!sel) comp.setForeground(java.awt.Color.GRAY);
+            return comp;
+        };
+        table.getColumnModel().getColumn(4).setCellRenderer(boxRenderer);
+        table.getColumnModel().getColumn(5).setCellRenderer(boxRenderer);
+        javax.swing.JCheckBox editBox = new javax.swing.JCheckBox();
+        editBox.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+        table.getColumnModel().getColumn(4).setCellEditor(new DefaultCellEditor(editBox));
+        javax.swing.JCheckBox midiBox = new javax.swing.JCheckBox();
+        midiBox.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
+        table.getColumnModel().getColumn(5).setCellEditor(new DefaultCellEditor(midiBox));
         tablePanel.add(new JScrollPane(table), BorderLayout.CENTER);
 
         JPanel center = new JPanel(new BorderLayout(6, 10));
@@ -210,6 +291,34 @@ public final class Prep {
         }
         if (d != null) open(d);
         else dirLbl.setText("aucun dossier choisi");
+    }
+
+    /** N° d'instrument (0…) d'un choix « 4. HH Closed », -1 pour « — (ignorer) ». */
+    private static int rowOfChoice(String s) {
+        int dot = s.indexOf('.');
+        if (dot <= 0) return -1;
+        try { return Integer.parseInt(s.substring(0, dot).trim()) - 1; } catch (NumberFormatException e) { return -1; }
+    }
+
+    /** Petit rond de couleur devant un choix (ou une place vide de même taille, pour l'alignement). */
+    private static final class DotIcon implements javax.swing.Icon {
+        private final Color c;
+
+        DotIcon(Color c) { this.c = c; }
+
+        @Override public int getIconWidth() { return 12; }
+
+        @Override public int getIconHeight() { return 10; }
+
+        @Override
+        public void paintIcon(Component comp, java.awt.Graphics g, int x, int y) {
+            if (c == null) return;
+            java.awt.Graphics2D g2 = (java.awt.Graphics2D) g.create();
+            g2.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
+            g2.setColor(c);
+            g2.fillOval(x + 1, y + 1, 8, 8);
+            g2.dispose();
+        }
     }
 
     private static String[] instrumentChoices() {
@@ -281,6 +390,7 @@ public final class Prep {
             @Override
             protected void process(List<PrepProject> ps) {
                 for (PrepProject p : ps) {
+                    loadProject(p);
                     guessNotes(p);
                     listModel.addElement(p);
                 }
@@ -299,17 +409,117 @@ public final class Prep {
                         listModel.size(), warn, bad));
                 exportBtn.setEnabled(listModel.size() > bad);
                 sendBtn.setEnabled(outDir().isDirectory());
-                saveMap();
+                List<PrepProject> news = newProjects();
+                if (!news.isEmpty()) SwingUtilities.invokeLater(() -> offerNew(news));
             }
         }.execute();
     }
 
-    /** Notes jamais vues : instrument deviné d'après le nom du pad (Kick, Snare, Hat…). */
-    private void guessNotes(PrepProject p) {
-        Map<Integer, String> pads = p.padNames();
-        for (int n : p.usage().keySet()) {
-            if (n >= 0 && n < 128 && map[n] == -2) map[n] = AlsImport.guessRow(pads.get(n), n, KIT);
+    /**
+     * Morceaux pas encore dans le dossier pour JossLink (ajoutés à la setlist depuis la dernière création).
+     * Vide si le dossier n'a encore aucun morceau (première fois : on traite tout).
+     */
+    private List<PrepProject> newProjects() {
+        List<PrepProject> out = new ArrayList<>();
+        if (dir == null) return out;
+        File songs = new File(outDir(), "Morceaux/" + PrepExport.cleanName(dir.getName()));
+        File[] have = songs.listFiles(f -> f.getName().endsWith(".json"));
+        if (have == null || have.length == 0) return out;
+        for (int i = 0; i < listModel.size(); i++) {
+            PrepProject p = listModel.get(i);
+            if (p.project == null || p.drum == null || p.level() >= 2) continue;
+            if (!new File(songs, PrepExport.cleanName(p.name) + ".json").isFile()) out.add(p);
         }
+        return out;
+    }
+
+    /** Nouveau morceau dans la setlist : le caler sur les autres, ne créer et n'envoyer que lui. */
+    private void offerNew(List<PrepProject> news) {
+        StringBuilder names = new StringBuilder();
+        for (PrepProject p : news) names.append("   • ").append(p.name).append('\n');
+        Object[] opts = {"Traiter seulement " + (news.size() > 1 ? "les nouveaux" : "le nouveau"), "Non, plus tard"};
+        int c = JOptionPane.showOptionDialog(frame, (news.size() > 1 ? "Nouveaux morceaux" : "Nouveau morceau")
+                        + " dans la setlist (pas encore dans le dossier pour JossLink) :\n\n" + names
+                        + "\nLe traiter seul ?\n"
+                        + "  1. ses instruments sont calés sur ceux de tes autres morceaux (eux ne changent pas) ;\n"
+                        + "  2. seul ce morceau est créé dans le dossier pour JossLink ;\n"
+                        + "  3. à l'envoi, seul lui part vers l'appareil et il est ajouté à la setlist ;\n"
+                        + "     les morceaux déjà sur l'appareil (et tes retouches) ne sont pas touchés.",
+                "AblejossLink", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]);
+        if (c != 0) return;
+        if (table != null && table.isEditing()) table.getCellEditor().cancelCellEditing();
+        List<PrepProject> others = new ArrayList<>();
+        for (int i = 0; i < listModel.size(); i++) if (!news.contains(listModel.get(i))) others.add(listModel.get(i));
+        StringBuilder sb = new StringBuilder();
+        for (PrepProject p : news) {
+            List<String> lines = PrepAssign.harmonizeNew(p, others, KIT, remembered);
+            saveProject(p);
+            sb.append(p.name).append(" :\n");
+            for (String l : lines) sb.append("  ").append(l).append('\n');
+            sb.append('\n');
+        }
+        list.setSelectedValue(news.get(0), true);
+        if (cur != null) notes.set(cur);
+        sb.append("=  même instrument que dans tes autres morceaux\n"
+                + "+  pad nouveau : un instrument encore libre dans la setlist si possible\n"
+                + "!  pas possible ici (instrument déjà pris dans ce morceau)\n\n"
+                + "Tu peux encore modifier dans le tableau avant de créer.");
+        JTextArea ta = new JTextArea(sb.toString());
+        ta.setEditable(false);
+        ta.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        JScrollPane sp = new JScrollPane(ta);
+        sp.setPreferredSize(new Dimension(640, 360));
+        Object[] o2 = {"Créer " + (news.size() > 1 ? "ces morceaux" : "ce morceau") + " et l'envoyer…", "Vérifier d'abord"};
+        int c2 = JOptionPane.showOptionDialog(frame, sp, "Calé sur tes autres morceaux", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.INFORMATION_MESSAGE, null, o2, o2[0]);
+        if (c2 == 0) export(new java.util.HashSet<>(news));
+        else status.setText("Vérifie, puis « Créer le dossier pour JossLink… » → seulement les nouveaux.");
+    }
+
+    /** Notes pas encore attribuées : un instrument par pad, d'après son nom, puis sur les instruments libres. */
+    private void guessNotes(PrepProject p) {
+        if (p.project == null) return;
+        PrepAssign.assign(p, KIT, remembered);
+        saveProject(p);
+    }
+
+    /** « Harmoniser » : un même pad (même nom dans Ableton) va sur le même instrument dans tous les morceaux. */
+    private void harmonizeAll() {
+        if (listModel.isEmpty()) return;
+        int ok = JOptionPane.showConfirmDialog(frame,
+                "Rendre les instruments cohérents sur tous les morceaux de la setlist ?\n\n"
+                        + "Un même pad d'Ableton (même nom) ira sur le même instrument JossLink partout. "
+                        + "Les pads joués ensemble dans un morceau restent sur des instruments différents.\n"
+                        + "Les affectations de chaque morceau sont remplacées (les pads ignorés le restent, "
+                        + "les cases « Sample du projet » et « MIDI » sont gardées).",
+                "Harmoniser", JOptionPane.OK_CANCEL_OPTION);
+        if (ok != JOptionPane.OK_OPTION) return;
+        if (table != null && table.isEditing()) table.getCellEditor().cancelCellEditing();
+        List<PrepProject> ps = new ArrayList<>();
+        for (int i = 0; i < listModel.size(); i++) ps.add(listModel.get(i));
+        List<String> diff = PrepAssign.harmonize(ps, KIT, remembered);
+        for (PrepProject p : ps) if (p.project != null) saveProject(p);
+        if (cur != null) notes.set(cur);
+        String msg = diff.isEmpty()
+                ? "C'est fait : chaque pad va sur le même instrument JossLink dans tous les morceaux."
+                : "C'est fait. " + diff.size() + " pad(s) ne peuvent pas être sur le même instrument partout "
+                + "(trop de pads différents joués ensemble) :\n\n" + String.join("\n", diff);
+        JTextArea ta = new JTextArea(msg);
+        ta.setEditable(false);
+        ta.setLineWrap(true);
+        ta.setWrapStyleWord(true);
+        JScrollPane sp = new JScrollPane(ta);
+        sp.setPreferredSize(new Dimension(560, diff.isEmpty() ? 80 : 260));
+        JOptionPane.showMessageDialog(frame, sp, "Harmoniser", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /** « Proposer à nouveau » : refait l'attribution automatique des notes du morceau affiché. */
+    private void reassign() {
+        if (cur == null || cur.project == null) return;
+        if (table != null && table.isEditing()) table.getCellEditor().cancelCellEditing();
+        for (int n : cur.usage().keySet()) if (n >= 0 && n < 128) cur.map[n] = -2;
+        guessNotes(cur);
+        notes.set(cur);
     }
 
     // ------------------------------------------------------------------ projet choisi
@@ -373,12 +583,22 @@ public final class Prep {
     private final class NotesModel extends AbstractTableModel {
         private final List<int[]> rows = new ArrayList<>(); // {note, coups}
         private Map<Integer, String> pads;
+        private Map<Integer, AlsProject.Pad> padInfo;
+        private PrepProject proj;
 
         void set(PrepProject p) {
+            // une case en cours d'édition (liste ouverte…) est validée avant de changer de morceau :
+            // sinon elle resterait accrochée à une ligne qui n'existe plus, et la table serait bloquée
+            if (table != null && table.isEditing() && !table.getCellEditor().stopCellEditing()) {
+                table.getCellEditor().cancelCellEditing();
+            }
             rows.clear();
             pads = null;
+            padInfo = null;
+            proj = p;
             if (p != null && p.drum != null) {
                 pads = p.padNames();
+                padInfo = p.pads();
                 for (Map.Entry<Integer, Integer> e : p.usage().entrySet()) rows.add(new int[]{e.getKey(), e.getValue()});
             }
             fireTableDataChanged();
@@ -386,14 +606,63 @@ public final class Prep {
 
         @Override public int getRowCount() { return rows.size(); }
 
-        @Override public int getColumnCount() { return 4; }
+        @Override public int getColumnCount() { return 6; }
 
         @Override
         public String getColumnName(int c) {
-            return new String[]{"Note", "Pad (Drum Rack)", "Coups", "Instrument JossLink"}[c];
+            return new String[]{"Note", "Pad (Drum Rack)", "Coups", "Instrument JossLink", "Sample du projet",
+                    "MIDI si sortie détectée"}[c];
         }
 
-        @Override public boolean isCellEditable(int r, int c) { return c == 3; }
+        private int state(int r) {
+            int n = rows.get(r)[0];
+            AlsProject.Pad p = padInfo != null ? padInfo.get(n) : null;
+            return proj == null ? PrepProject.SAMPLE_NONE : proj.sampleState(p);
+        }
+
+        /** Le pad de cette ligne a un sample utilisable, et la note va sur un instrument. */
+        boolean eligible(int r) { return state(r) == PrepProject.SAMPLE_OK && proj.map[rows.get(r)[0]] >= 0; }
+
+        boolean anySample() {
+            for (int r = 0; r < rows.size(); r++) if (eligible(r)) return true;
+            return false;
+        }
+
+        boolean allChecked() {
+            boolean any = false;
+            for (int r = 0; r < rows.size(); r++) {
+                if (!eligible(r)) continue;
+                any = true;
+                if (!proj.useSample[rows.get(r)[0]]) return false;
+            }
+            return any;
+        }
+
+        void checkAll(boolean on) {
+            for (int r = 0; r < rows.size(); r++) if (eligible(r)) proj.useSample[rows.get(r)[0]] = on;
+            saveProject(proj);
+            fireTableDataChanged();
+        }
+
+        /** Instruments JossLink déjà pris par les notes de ce morceau (sauf la ligne except). */
+        boolean[] usedRows(int except) {
+            boolean[] u = new boolean[Kit.SIZE];
+            if (proj == null) return u;
+            for (int r = 0; r < rows.size(); r++) {
+                if (r == except) continue;
+                int row = proj.map[rows.get(r)[0]];
+                if (row >= 0 && row < Kit.SIZE) u[row] = true;
+            }
+            return u;
+        }
+
+        /** La case MIDI n'a de sens que pour un instrument qui joue le sample du projet. */
+        boolean midiChoice(int r) { return eligible(r) && proj.useSample[rows.get(r)[0]]; }
+
+        @Override
+        public boolean isCellEditable(int r, int c) {
+            return r >= 0 && r < rows.size() && (c == 3 || (c == 4 && eligible(r)) || (c == 5 && midiChoice(r)));
+        }
 
         @Override
         public Object getValueAt(int r, int c) {
@@ -405,45 +674,141 @@ public final class Prep {
                     return s != null ? s : "";
                 }
                 case 2: return rows.get(r)[1];
+                case 5: return midiChoice(r) ? Boolean.valueOf(PrepAssign.midi(proj, n)) : "";
+                case 4: {
+                    if (eligible(r)) return Boolean.valueOf(proj.useSample[n]);
+                    switch (state(r)) {
+                        case PrepProject.SAMPLE_PROTECTED: return "protégé (Ableton)";
+                        case PrepProject.SAMPLE_MISSING: return "fichier introuvable";
+                        case PrepProject.SAMPLE_OK: return "—";
+                        default: return "pas de sample";
+                    }
+                }
                 default: {
-                    int row = map[n];
-                    return row >= 0 && row < Kit.SIZE ? (row + 1) + ". " + KIT.names[row] : "— (ignorer)";
+                    int row = proj.map[n];
+                    if (row < 0 || row >= Kit.SIZE) return "— (ignorer)";
+                    // instrument qui joue le sample du pad : il prendra le nom du sample dans JossLink
+                    if (proj.useSample[n] && eligible(r)) return (row + 1) + ". " + PrepAssign.sampleName(padInfo.get(n));
+                    return (row + 1) + ". " + KIT.names[row];
                 }
             }
         }
 
         @Override
         public void setValueAt(Object v, int r, int c) {
+            if (r < 0 || r >= rows.size()) return; // ligne d'un autre morceau
             int n = rows.get(r)[0];
+            if (c == 5) {
+                proj.midi[n] = Boolean.TRUE.equals(v) ? 1 : 0;
+                saveProject(proj);
+                fireTableRowsUpdated(r, r);
+                return;
+            }
+            if (c == 4) {
+                proj.useSample[n] = Boolean.TRUE.equals(v);
+                saveProject(proj);
+                fireTableRowsUpdated(r, r);
+                return;
+            }
             String s = String.valueOf(v);
             int row = -1;
             int dot = s.indexOf('.');
             if (dot > 0) {
                 try { row = Integer.parseInt(s.substring(0, dot).trim()) - 1; } catch (NumberFormatException ignored) { }
             }
-            map[n] = row;
-            saveMap();
+            proj.map[n] = row;
+            saveProject(proj);
+            String pad = pads != null ? pads.get(n) : null;
+            if (pad != null && !pad.trim().isEmpty()) { // repris pour les pads de même nom dans les autres morceaux
+                remembered.put(PrepAssign.nameKey(pad), row);
+                saveNames();
+            }
             fireTableRowsUpdated(r, r);
         }
     }
 
-    private void loadMap() {
-        Arrays.fill(map, -2);
-        String s = prefs.get("map", "");
-        for (String e : s.split(",")) {
-            int k = e.indexOf(':');
+    private void loadNames() {
+        remembered.clear();
+        for (String e : prefs.get("names", "").split("\n")) {
+            int k = e.lastIndexOf('\t');
             if (k <= 0) continue;
             try {
-                int n = Integer.parseInt(e.substring(0, k)), r = Integer.parseInt(e.substring(k + 1));
-                if (n >= 0 && n < 128 && r >= -1 && r < Kit.SIZE) map[n] = r;
+                int r = Integer.parseInt(e.substring(k + 1));
+                if (r >= -1 && r < Kit.SIZE) remembered.put(e.substring(0, k), r);
             } catch (NumberFormatException ignored) { }
         }
     }
 
-    private void saveMap() {
+    private void saveNames() {
         StringBuilder sb = new StringBuilder();
-        for (int n = 0; n < 128; n++) if (map[n] != -2) sb.append(sb.length() > 0 ? "," : "").append(n).append(':').append(map[n]);
-        prefs.put("map", sb.toString());
+        for (Map.Entry<String, Integer> e : remembered.entrySet()) {
+            String line = e.getKey().replace('\n', ' ').replace('\t', ' ') + "\t" + e.getValue() + "\n";
+            if (sb.length() + line.length() > Preferences.MAX_VALUE_LENGTH) break;
+            sb.append(line);
+        }
+        prefs.put("names", sb.toString());
+    }
+
+    private void loadSamples() {
+        Arrays.fill(oldSamples, false);
+        for (String e : prefs.get("samples", "").split(",")) {
+            try {
+                int n = Integer.parseInt(e.trim());
+                if (n >= 0 && n < 128) oldSamples[n] = true;
+            } catch (NumberFormatException ignored) { }
+        }
+    }
+
+    /** Clé des réglages d'un morceau (le chemin du projet, en abrégé). */
+    private static String projectKey(PrepProject p) {
+        return "p." + Integer.toHexString(p.als.getAbsolutePath().hashCode());
+    }
+
+    /** Instruments et samples du projet choisis pour ce morceau : « note:instrument,… ; note,… ». */
+    private void loadProject(PrepProject p) {
+        Arrays.fill(p.map, -2);
+        Arrays.fill(p.midi, -1);
+        String v = prefs.get(projectKey(p), null);
+        if (v == null) {
+            System.arraycopy(oldSamples, 0, p.useSample, 0, 128);
+            return;
+        }
+        Arrays.fill(p.useSample, false);
+        String[] parts = v.split(";", -1);
+        for (String e : parts[0].split(",")) {
+            int k = e.indexOf(':');
+            if (k <= 0) continue;
+            try {
+                int n = Integer.parseInt(e.substring(0, k)), r = Integer.parseInt(e.substring(k + 1));
+                if (n >= 0 && n < 128 && r >= -1 && r < Kit.SIZE) p.map[n] = r;
+            } catch (NumberFormatException ignored) { }
+        }
+        if (parts.length > 1) for (String e : parts[1].split(",")) {
+            try {
+                int n = Integer.parseInt(e.trim());
+                if (n >= 0 && n < 128) p.useSample[n] = true;
+            } catch (NumberFormatException ignored) { }
+        }
+        if (parts.length > 2) for (String e : parts[2].split(",")) {
+            int k = e.indexOf(':');
+            if (k <= 0) continue;
+            try {
+                int n = Integer.parseInt(e.substring(0, k)), m = Integer.parseInt(e.substring(k + 1));
+                if (n >= 0 && n < 128 && (m == 0 || m == 1)) p.midi[n] = m;
+            } catch (NumberFormatException ignored) { }
+        }
+    }
+
+    private void saveProject(PrepProject p) {
+        StringBuilder sb = new StringBuilder();
+        for (int n = 0; n < 128; n++) if (p.map[n] != -2) sb.append(sb.length() > 0 ? "," : "").append(n).append(':').append(p.map[n]);
+        sb.append(';');
+        boolean first = true;
+        for (int n = 0; n < 128; n++) if (p.useSample[n]) { sb.append(first ? "" : ",").append(n); first = false; }
+        sb.append(';');
+        first = true;
+        for (int n = 0; n < 128; n++) if (p.midi[n] >= 0) { sb.append(first ? "" : ",").append(n).append(':').append(p.midi[n]); first = false; }
+        prefs.put(projectKey(p), sb.toString());
     }
 
     // ------------------------------------------------------------------ création du dossier
@@ -453,22 +818,35 @@ public final class Prep {
 
     private void export() {
         if (dir == null || listModel.isEmpty()) return;
-        final File out = outDir();
-        if (out.exists()) {
-            int r = JOptionPane.showConfirmDialog(frame, "Le dossier « " + out.getName() + " » existe déjà : "
-                    + "les morceaux et les sons de même nom seront remplacés. Continuer ?", "AblejossLink",
-                    JOptionPane.OK_CANCEL_OPTION);
+        List<PrepProject> news = newProjects();
+        if (!news.isEmpty()) {
+            Object[] opts = {"Seulement les nouveaux (" + news.size() + ")", "Tout recréer", "Annuler"};
+            int c = JOptionPane.showOptionDialog(frame, "Le dossier « " + outDir().getName() + " » contient déjà "
+                            + "les autres morceaux.\n\nNe créer que les nouveaux ? (les autres restent tels quels)",
+                    "AblejossLink", JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]);
+            if (c == 0) export(new java.util.HashSet<>(news));
+            else if (c == 1) export(null);
+            return;
+        }
+        if (outDir().exists()) {
+            int r = JOptionPane.showConfirmDialog(frame, "Le dossier « " + outDir().getName() + " » existe déjà : "
+                    + "les morceaux et les sons de même nom y seront remplacés (rien n'est encore envoyé à l'appareil). "
+                    + "Continuer ?", "AblejossLink", JOptionPane.OK_CANCEL_OPTION);
             if (r != JOptionPane.OK_OPTION) return;
         }
+        export(null);
+    }
+
+    /** Crée le dossier pour JossLink : tous les morceaux, ou seulement « only ». */
+    private void export(final java.util.Set<PrepProject> only) {
+        final File out = outDir();
         final List<PrepProject> ps = new ArrayList<>();
         for (int i = 0; i < listModel.size(); i++) ps.add(listModel.get(i));
-        final int[] m = new int[128];
-        for (int i = 0; i < 128; i++) m[i] = map[i] == -2 ? -1 : map[i];
         exportBtn.setEnabled(false);
         new SwingWorker<PrepExport.Report, String>() {
             @Override
             protected PrepExport.Report doInBackground() {
-                return PrepExport.run(ps, m, out, dir.getName(), chain.isSelected(), this::publish);
+                return PrepExport.run(ps, only, out, dir.getName(), chain.isSelected(), this::publish);
             }
 
             @Override
@@ -499,10 +877,11 @@ public final class Prep {
                 .append("Puis dans JossLink : Load → Setlists (live)…");
         JTextArea ta = new JTextArea(sb.toString());
         ta.setEditable(false);
+        ta.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12)); // récapitulatifs alignés
         ta.setLineWrap(true);
         ta.setWrapStyleWord(true);
         JScrollPane sp = new JScrollPane(ta);
-        sp.setPreferredSize(new Dimension(640, 380));
+        sp.setPreferredSize(new Dimension(820, 480));
         Object[] opts = {"Envoyer vers l'appareil (USB)…", "Ouvrir dans le Finder", "Fermer"};
         int c = JOptionPane.showOptionDialog(frame, sp, "AblejossLink", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.INFORMATION_MESSAGE, null, opts, opts[0]);
@@ -597,18 +976,65 @@ public final class Prep {
                             r = PrepSend.DEFAULT_ROOT;
                         }
                         final String rr = r;
-                        final List<String> last = new ArrayList<>();
-                        background("Envoi vers « " + d.label + " »…", () -> PrepSend.send(adb, d.serial, rr, out, msg ->
-                                SwingUtilities.invokeLater(() -> status.setText("Envoi : " + msg))), n -> {
-                            status.setText(String.format(Locale.FRENCH, "%d fichier(s) envoyé(s) vers %s", n, d.label));
-                            JOptionPane.showMessageDialog(frame, String.format(Locale.FRENCH,
-                                    "✓ %d fichier(s) envoyé(s) vers « %s »\ndans %s.\n\n"
-                                    + "Dans JossLink : Load → Setlists (live)… → %s\n\n"
-                                    + "Rien d'autre n'a été effacé sur l'appareil.",
-                                    n, d.label, rr.replace("/sdcard/", ""), dir.getName()),
-                                    "AblejossLink", JOptionPane.INFORMATION_MESSAGE);
+                        background("Comparaison avec « " + d.label + " »…",
+                                () -> PrepSend.plan(adb, d.serial, rr, out), plan -> {
+                            java.util.Set<String> replace = chooseReplace(plan, d.label);
+                            if (replace == null) { status.setText(" "); return; }
+                            background("Envoi vers « " + d.label + " »…", () -> PrepSend.send(adb, d.serial, plan, replace,
+                                    msg -> SwingUtilities.invokeLater(() -> status.setText("Envoi : " + msg))), res -> {
+                                StringBuilder b = new StringBuilder();
+                                b.append(String.format(Locale.FRENCH, "✓ Envoyé vers « %s » (%s) :\n\n", d.label,
+                                        rr.replace("/sdcard/", "")));
+                                b.append(String.format(Locale.FRENCH, "• %d nouveau(x) morceau(x)\n", res.added));
+                                if (res.replaced > 0)
+                                    b.append(String.format(Locale.FRENCH, "• %d morceau(x) remplacé(s)\n", res.replaced));
+                                b.append(String.format(Locale.FRENCH, "• %d son(s)\n", res.sounds));
+                                for (String n : res.setlistNotes) b.append("• ").append(n).append('\n');
+                                int kept = plan.existingSongs.size() - res.replaced;
+                                if (kept > 0) b.append(String.format(Locale.FRENCH,
+                                        "\n%d morceau(x) déjà sur l'appareil laissé(s) tel(s) quel(s).", kept));
+                                b.append("\nRien n'a été effacé sur l'appareil.\n\nDans JossLink : Load → Setlists (live)…");
+                                status.setText(String.format(Locale.FRENCH, "Envoyé : %d nouveau(x), %d remplacé(s)",
+                                        res.added, res.replaced));
+                                JOptionPane.showMessageDialog(frame, b.toString(), "AblejossLink",
+                                        JOptionPane.INFORMATION_MESSAGE);
+                            });
                         });
                     });
         });
+    }
+
+    /**
+     * Fenêtre avant l'envoi : les nouveaux morceaux partent, ceux déjà sur l'appareil restent tels quels
+     * sauf ceux qu'on coche. Renvoie les morceaux à remplacer, ou null si annulé.
+     */
+    private java.util.Set<String> chooseReplace(PrepSend.Plan plan, String device) {
+        java.util.Set<String> replace = new java.util.HashSet<>();
+        JPanel p = new JPanel();
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.add(new JLabel(plan.newSongs.isEmpty() ? "Aucun nouveau morceau."
+                : "Nouveaux morceaux (envoyés et ajoutés à la setlist de l'appareil) :"));
+        for (String s : plan.newSongs) p.add(new JLabel("    ＋ " + Setlist.title(s)));
+        List<JCheckBox> boxes = new ArrayList<>();
+        if (!plan.existingSongs.isEmpty()) {
+            p.add(Box.createVerticalStrut(10));
+            p.add(new JLabel("<html>Déjà sur « " + device + " » : ils restent <b>tels quels</b> (tu as pu les retoucher "
+                    + "dans JossLink).<br>Coche seulement ceux à <b>remplacer</b> par la version d'Ableton "
+                    + "(les retouches faites dans JossLink seront perdues) :</html>"));
+            for (String s : plan.existingSongs) {
+                JCheckBox c = new JCheckBox(Setlist.title(s));
+                c.putClientProperty("rel", s);
+                boxes.add(c);
+                p.add(c);
+            }
+        }
+        JScrollPane sp = new JScrollPane(p);
+        sp.setBorder(null);
+        sp.setPreferredSize(new Dimension(520, Math.min(460, 60 + 24 * (plan.newSongs.size() + boxes.size()))));
+        int r = JOptionPane.showConfirmDialog(frame, sp, "Envoyer vers « " + device + " »",
+                JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE);
+        if (r != JOptionPane.OK_OPTION) return null;
+        for (JCheckBox c : boxes) if (c.isSelected()) replace.add((String) c.getClientProperty("rel"));
+        return replace;
     }
 }
