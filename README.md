@@ -21,6 +21,10 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 
 1. Télécharge `AblejossLink.zip` dans les [Releases](https://github.com/Jean-Christophe79/AblejossLink/releases), décompresse, range `AblejossLink.app` dans Applications.
 2. Premier lancement : **clic droit → Ouvrir** (l'appli n'est pas signée par Apple), puis confirmer.
+
+   **Windows** : télécharge `AblejossLink-Windows.zip`, décompresse-le (clic droit → Extraire tout), puis lance `AblejossLink.exe` dans le dossier. Au premier lancement, si Windows affiche « Windows a protégé votre ordinateur » : **Informations complémentaires → Exécuter quand même** (l'appli n'est pas signée). Pour l'envoi USB : `winget install Google.PlatformTools` dans PowerShell ; pour les MP3 des pistes audio : `winget install Gyan.FFmpeg`.
+   **Linux** : télécharge `AblejossLink-Linux.tar.gz`, puis `tar xzf AblejossLink-Linux.tar.gz` et lance `AblejossLink/bin/AblejossLink`. Pour l'envoi USB : `sudo apt install adb` ; pour les MP3 : `sudo apt install ffmpeg`.
+   Java est inclus dans les trois versions. Sous Windows et Linux, les sons sont créés en WAV (FLAC sur Mac).
 3. **Choisir le dossier…** : le dossier de la setlist (un projet Ableton par sous-dossier).
 4. Vérifie chaque projet, les pistes et les instruments.
 5. **Créer le dossier pour JossLink…** : un dossier « *setlist* - pour JossLink » est créé à côté, avec `Morceaux`, `Sons` et `Setlists`.
@@ -61,7 +65,7 @@ Le dossier `shared/` contient le code de JossLink utilisé pour la conversion (l
 
 ## English
 
-**AblejossLink** converts Ableton Live projects into songs for [JossLink](https://github.com/Jean-Christophe79/JossLink), the Android drum machine / MIDI sequencer. It runs on the Mac, reads a setlist folder (one Ableton project per song) and builds a small folder to copy to the phone or tablet.
+**AblejossLink** converts Ableton Live projects into songs for [JossLink](https://github.com/Jean-Christophe79/JossLink), the Android drum machine / MIDI sequencer. It runs on macOS, Windows and Linux (Java included), reads a setlist folder (one Ableton project per song) and builds a small folder to copy to the phone or tablet.
 
 - **With an arrangement**: the **DRUM** track becomes a JossLink song (the arrangement is cut into chained sequences); the **AUDIO TRACK** is trimmed, converted to FLAC and placed in sync.
 - **Without an arrangement** (session clips only): each clip becomes a sequence in session mode, and Ableton **follow actions** become JossLink follow actions (play N times, then next / previous / first / last / jump / stop).
