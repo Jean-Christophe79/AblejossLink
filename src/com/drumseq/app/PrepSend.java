@@ -386,6 +386,51 @@ final class PrepSend {
         return out;
     }
 
+    /** Noms des fichiers du dossier « dir » de l'appareil qui finissent par « suffix » (sans le suffixe), triés. */
+    static List<String> listNames(String adb, String serial, String dir, String suffix) throws Exception {
+        List<String> out = new ArrayList<>();
+        for (String line : shell(adb, serial, 60, "ls -1 " + q(dir) + " 2>/dev/null").split("\n")) {
+            line = line.replace("\r", "").trim();
+            if (line.endsWith(suffix) && line.length() > suffix.length())
+                out.add(line.substring(0, line.length() - suffix.length()));
+        }
+        java.util.Collections.sort(out, String.CASE_INSENSITIVE_ORDER);
+        return out;
+    }
+
+    /** Date de modification (secondes) des fichiers « names » du dossier « dir » de l'appareil. */
+    static java.util.Map<String, Long> mtimes(String adb, String serial, String dir, java.util.Collection<String> names)
+            throws Exception {
+        java.util.Map<String, Long> out = new java.util.HashMap<>();
+        List<String> all = new ArrayList<>(names);
+        for (int i = 0; i < all.size(); i += 40) {
+            StringBuilder cmd = new StringBuilder("cd ").append(q(dir)).append(" && stat -c '%Y|%n'");
+            for (String n : all.subList(i, Math.min(all.size(), i + 40))) cmd.append(' ').append(q(n));
+            cmd.append(" 2>/dev/null");
+            for (String line : shell(adb, serial, 120, cmd.toString()).split("\n")) {
+                line = line.replace("\r", "");
+                int k = line.indexOf('|');
+                if (k <= 0) continue;
+                try {
+                    out.put(line.substring(k + 1), Long.parseLong(line.substring(0, k)));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
+    /** Crée un dossier sur l'appareil (et ses parents). */
+    static void mkdirs(String adb, String serial, String dir) throws Exception {
+        shell(adb, serial, 60, "mkdir -p " + q(dir));
+    }
+
+    /** Copie un fichier de l'appareil vers « local » (dossiers créés). */
+    static void pull(String adb, String serial, String remote, File local) throws Exception {
+        local.getParentFile().mkdirs();
+        run(adb, 600, "-s", serial, "pull", remote, local.getAbsolutePath());
+    }
+
     /** Chemin entre apostrophes pour le shell de l'appareil. */
     private static String q(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 

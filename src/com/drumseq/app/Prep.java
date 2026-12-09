@@ -54,13 +54,13 @@ public final class Prep {
             "Une partie par clip d'Ableton"};
     private static final int[] HOW_VAL = {AlsImport.EXACT, AlsImport.SIMPLE, AlsImport.PARTS};
 
-    private final Preferences prefs = Preferences.userNodeForPackage(Prep.class);
+    final Preferences prefs = Preferences.userNodeForPackage(Prep.class);
     /** Choix faits à la main : nom du pad d'Ableton → instrument JossLink, repris dans les autres morceaux. */
     private final Map<String, Integer> remembered = new java.util.HashMap<>();
     /** Anciennes cases « Sample du projet » (communes à tous les morceaux) : point de départ des morceaux pas encore vus. */
     private final boolean[] oldSamples = new boolean[128];
 
-    private final JFrame frame = new JFrame("AblejossLink");
+    final JFrame frame = new JFrame("AblejossLink");
     private final JLabel dirLbl = new JLabel();
     private final DefaultListModel<PrepProject> listModel = new DefaultListModel<>();
     private final JList<PrepProject> list = new JList<>(listModel);
@@ -77,7 +77,7 @@ public final class Prep {
     private final JButton sendBtn = new JButton("Envoyer vers l'appareil (USB)…");
     private final JButton oneBtn = new JButton("Ce morceau seul : créer et envoyer…");
     private final JButton kitBtn = new JButton("Une ligne = un son (appareil)…");
-    private File dir;
+    File dir;
     private PrepProject cur;
     private boolean filling;
 
@@ -114,6 +114,11 @@ public final class Prep {
                 + "kits, patterns) dans un dossier daté sur " + Os.THE + ", par câble USB");
         backup.addActionListener(e -> backupDevice());
         JPanel backupRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
+        JButton device = new JButton("Appareil…");
+        device.setToolTipText("Compare une setlist du téléphone / de la tablette avec " + Os.THE + ", dans les deux sens, "
+                + "et ajoute un projet Ableton à une setlist de l'appareil");
+        device.addActionListener(e -> PrepDevice.open(this));
+        backupRow.add(device);
         backupRow.add(backup);
         top.add(backupRow, BorderLayout.EAST);
         frame.add(top, BorderLayout.NORTH);
@@ -515,7 +520,7 @@ public final class Prep {
     }
 
     /** Notes pas encore attribuées : un instrument par pad, d'après son nom, puis sur les instruments libres. */
-    private void guessNotes(PrepProject p) {
+    void guessNotes(PrepProject p) {
         if (p.project == null) return;
         PrepAssign.assign(p, KIT, remembered);
         saveProject(p);
@@ -765,7 +770,7 @@ public final class Prep {
         }
     }
 
-    private void loadNames() {
+    void loadNames() {
         remembered.clear();
         for (String e : prefs.get("names", "").split("\n")) {
             int k = e.lastIndexOf('\t');
@@ -787,7 +792,7 @@ public final class Prep {
         prefs.put("names", sb.toString());
     }
 
-    private void loadSamples() {
+    void loadSamples() {
         Arrays.fill(oldSamples, false);
         for (String e : prefs.get("samples", "").split(",")) {
             try {
@@ -803,7 +808,7 @@ public final class Prep {
     }
 
     /** Instruments et samples du projet choisis pour ce morceau : « note:instrument,… ; note,… ». */
-    private void loadProject(PrepProject p) {
+    void loadProject(PrepProject p) {
         Arrays.fill(p.map, -2);
         Arrays.fill(p.midi, -1);
         String v = prefs.get(projectKey(p), null);
@@ -852,7 +857,7 @@ public final class Prep {
     // ------------------------------------------------------------------ création du dossier
 
     /** Dossier préparé pour JossLink, à côté du dossier de la setlist. */
-    private File outDir() { return new File(dir.getParentFile(), dir.getName() + " - pour JossLink"); }
+    File outDir() { return new File(dir.getParentFile(), dir.getName() + " - pour JossLink"); }
 
     private void export() {
         if (dir == null || listModel.isEmpty()) return;
@@ -1124,10 +1129,10 @@ public final class Prep {
 
     // ------------------------------------------------------------------ une ligne = un son (setlist de l'appareil)
 
-    private interface DeviceTask { void run(String adb, PrepSend.Device d, String root); }
+    interface DeviceTask { void run(String adb, PrepSend.Device d, String root); }
 
     /** Trouve l'appareil branché et son dossier JossLink, puis lance « task » (messages d'aide sinon). */
-    private void withDevice(DeviceTask task) {
+    void withDevice(DeviceTask task) {
         final String adb = PrepSend.findAdb();
         if (adb == null) {
             JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur " + Os.THIS + ".\n\n"
