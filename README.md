@@ -34,6 +34,8 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 
 **Une ligne = un son (appareil)…** : pour le live, chaque son de la setlist prend **la même ligne dans tous les morceaux**, et la table de mixage de JossLink (un niveau par ligne) se règle une fois pour toute la setlist. AblejossLink lit les morceaux **sur l'appareil** (avec tes retouches), reconnaît chaque son par son contenu (le même sample copié dans plusieurs morceaux est un seul son), montre le kit standard proposé puis, après confirmation, déplace les lignes et renvoie les morceaux. Une **sauvegarde** des morceaux de l'appareil est faite avant, dans `Sauvegardes appareil/<date>` du dossier pour JossLink. Le kit est gardé (`kit-setlist.json`) : les morceaux créés ensuite s'y rangent automatiquement.
 
+**Sauvegarder l'appareil sur le Mac…** (en haut à droite) : copie tout le dossier JossLink du téléphone ou de la tablette (morceaux, sons, setlists, kits, patterns) dans un nouveau dossier daté, par défaut `Musique/JossLink Sauvegardes`. Rien n'est modifié sur l'appareil. Fais Save dans JossLink avant : le morceau marqué ● n'est pas encore dans le dossier. Pour restaurer, recopie les fichiers voulus dans `Documents/JossLink` de l'appareil.
+
 Structure attendue d'un projet : une piste MIDI **DRUM** (boîte à rythme) et une piste audio **AUDIO TRACK** (son en parallèle). Si les noms diffèrent, AblejossLink le signale et laisse choisir.
 
 ## Configuration

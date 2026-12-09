@@ -108,6 +108,13 @@ public final class Prep {
         dirRow.add(reload);
         dirRow.add(dirLbl);
         top.add(dirRow, BorderLayout.CENTER);
+        JButton backup = new JButton("Sauvegarder l'appareil sur le Mac…");
+        backup.setToolTipText("Copie tout le dossier JossLink du téléphone / de la tablette (morceaux, sons, setlists, "
+                + "kits, patterns) dans un dossier daté du Mac, par câble USB");
+        backup.addActionListener(e -> backupDevice());
+        JPanel backupRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
+        backupRow.add(backup);
+        top.add(backupRow, BorderLayout.EAST);
         frame.add(top, BorderLayout.NORTH);
 
         // --- gauche : les projets
@@ -1273,6 +1280,70 @@ public final class Prep {
             File[] fs = tmp.listFiles();
             if (fs != null) for (File f : fs) f.delete();
             tmp.delete();
+        }
+    }
+
+    // ------------------------------------------------------------------ sauvegarde de l'appareil
+
+    private File backupRoot() {
+        return new File(prefs.get("backupDir", new File(System.getProperty("user.home"),
+                "Music/JossLink Sauvegardes").getAbsolutePath()));
+    }
+
+    /** Copie tout le dossier JossLink de l'appareil dans un dossier daté du Mac. */
+    private void backupDevice() {
+        withDevice((adb, d, root) -> {
+            Object[] opts = {"Sauvegarder", "Autre dossier…", "Annuler"};
+            int c = JOptionPane.showOptionDialog(frame, "<html>Sauvegarder tout JossLink de « " + d.label + " » "
+                            + "(morceaux, sons, setlists, kits, patterns) dans :<br><b>" + backupRoot().getAbsolutePath()
+                            + "</b><br><br>Chaque sauvegarde va dans un nouveau dossier daté ; rien n'est modifié "
+                            + "sur l'appareil.<br>Pense à faire Save dans JossLink avant (le morceau marqué ● n'est "
+                            + "pas encore dans le dossier).</html>", "Sauvegarde de l'appareil",
+                    JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, opts, opts[0]);
+            if (c == 1) {
+                javax.swing.JFileChooser fc = new javax.swing.JFileChooser(backupRoot().getParentFile());
+                fc.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
+                fc.setDialogTitle("Dossier des sauvegardes JossLink");
+                if (fc.showOpenDialog(frame) != javax.swing.JFileChooser.APPROVE_OPTION) { status.setText(" "); return; }
+                prefs.put("backupDir", fc.getSelectedFile().getAbsolutePath());
+            } else if (c != 0) {
+                status.setText(" ");
+                return;
+            }
+            final File dest = new File(backupRoot(), new java.text.SimpleDateFormat("yyyy-MM-dd HH'h'mm",
+                    Locale.FRENCH).format(new java.util.Date()) + " - " + d.label.replaceAll("[/:\\\\]", "-"));
+            background("Sauvegarde de « " + d.label + " »…", () -> {
+                PrepSend.pullDir(adb, d.serial, root, dest);
+                int[] n = new int[3];
+                count(dest, n);
+                return n;
+            }, n -> {
+                status.setText(String.format(Locale.FRENCH, "Sauvegarde faite : %d fichier(s).", n[0]));
+                Object[] o2 = {"Ouvrir dans le Finder", "OK"};
+                int k = JOptionPane.showOptionDialog(frame, String.format(Locale.FRENCH,
+                        "✓ « %s » est sauvegardé : %d morceau(x), %d son(s), %d fichier(s) en tout.%n%n%s",
+                        d.label, n[1], n[2], n[0], dest.getAbsolutePath()), "AblejossLink",
+                        JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, o2, o2[0]);
+                if (k == 0) {
+                    try {
+                        java.awt.Desktop.getDesktop().open(dest);
+                    } catch (Exception ignored) {
+                    }
+                }
+            });
+        });
+    }
+
+    /** n[0] = fichiers, n[1] = morceaux (Morceaux/…/*.json), n[2] = sons (Sons/…). */
+    private static void count(File f, int[] n) {
+        File[] fs = f.listFiles();
+        if (fs == null) return;
+        for (File x : fs) {
+            if (x.isDirectory()) { count(x, n); continue; }
+            n[0]++;
+            String p = x.getPath();
+            if (p.contains("/Morceaux/") && p.endsWith(".json")) n[1]++;
+            if (p.contains("/Sons/")) n[2]++;
         }
     }
 }

@@ -339,6 +339,12 @@ final class PrepSend {
         }
     }
 
+    /** Copie tout le dossier « remote » de l'appareil dans « dest » (créé) du Mac. */
+    static void pullDir(String adb, String serial, String remote, File dest) throws Exception {
+        dest.mkdirs();
+        run(adb, 3600, "-s", serial, "pull", remote, dest.getAbsolutePath());
+    }
+
     /** Envoie un fichier du Mac vers l'appareil (le dossier doit exister). */
     static void push(String adb, String serial, File local, String remote) throws Exception {
         run(adb, 600, "-s", serial, "push", local.getAbsolutePath(), remote);
