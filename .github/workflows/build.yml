@@ -59,17 +59,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\AblejossLink\runtime\bin\java.exe" `
-            -ArgumentList "-Dfile.encoding=UTF-8","-cp","dist\AblejossLink\app\ablejosslink.jar","com.drumseq.app.Prep","--selftest" `
-            -NoNewWindow -Wait -PassThru -RedirectStandardOutput selftest.txt
-          Get-Content selftest.txt
-          if ($p.ExitCode -ne 0) { exit 1 }
+          $p = Start-Process -FilePath "dist\AblejossLink\AblejossLink.exe" `
+            -ArgumentList "--selftest","$PWD\selftest.txt" -Wait -PassThru
+          Get-Content selftest.txt -Encoding UTF8
+          if (-not (Select-String -Path selftest.txt -Pattern "TOUT EST BON" -Quiet)) { exit 1 }
 
       - name: Auto-test (Linux)
         if: runner.os == 'Linux'
         run: |
-          dist/AblejossLink/lib/runtime/bin/java -cp dist/AblejossLink/lib/app/ablejosslink.jar \
-            com.drumseq.app.Prep --selftest | tee selftest.txt
+          dist/AblejossLink/bin/AblejossLink --selftest "$PWD/selftest.txt" || true
+          cat selftest.txt
+          grep -q "TOUT EST BON" selftest.txt
 
       - name: Capture d'écran (Windows)
         if: runner.os == 'Windows'

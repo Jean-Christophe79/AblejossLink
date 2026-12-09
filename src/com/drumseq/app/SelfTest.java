@@ -9,14 +9,32 @@ final class SelfTest {
     private SelfTest() { }
 
     private static int fails;
+    private static final StringBuilder report = new StringBuilder();
+
+    private static void println(String l) {
+        System.out.println(l);
+        report.append(l).append(System.lineSeparator());
+    }
 
     private static void check(String what, boolean ok, String detail) {
-        System.out.println((ok ? "OK    " : "ÉCHEC ") + what + (detail.isEmpty() ? "" : " — " + detail));
+        println((ok ? "OK    " : "ÉCHEC ") + what + (detail.isEmpty() ? "" : " — " + detail));
         if (!ok) fails++;
     }
 
+    /** Lance les tests ; « reportFile » (facultatif) reçoit aussi le compte rendu (lanceur Windows sans console). */
+    static int run(String reportFile) {
+        int r = run();
+        if (reportFile != null) {
+            try {
+                Files.write(new File(reportFile).toPath(), report.toString().getBytes(StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+            }
+        }
+        return r;
+    }
+
     static int run() {
-        System.out.println("AblejossLink · " + System.getProperty("os.name") + " " + System.getProperty("os.arch")
+        println("AblejossLink · " + System.getProperty("os.name") + " " + System.getProperty("os.arch")
                 + " · Java " + System.getProperty("java.version"));
         try {
             File tmp = Files.createTempDirectory("ablejoss-test").toFile();
@@ -74,9 +92,9 @@ final class SelfTest {
                     System.getProperty("user.home"));
         } catch (Throwable e) {
             check("exception", false, e.toString());
-            e.printStackTrace(System.out);
+            for (StackTraceElement t : e.getStackTrace()) println("    at " + t);
         }
-        System.out.println(fails == 0 ? "TOUT EST BON" : fails + " ÉCHEC(S)");
+        println(fails == 0 ? "TOUT EST BON" : fails + " ÉCHEC(S)");
         return fails == 0 ? 0 : 1;
     }
 

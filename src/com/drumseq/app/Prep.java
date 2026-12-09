@@ -82,7 +82,7 @@ public final class Prep {
     private boolean filling;
 
     public static void main(String[] args) {
-        if (args.length > 0 && args[0].equals("--selftest")) System.exit(SelfTest.run());
+        if (args.length > 0 && args[0].equals("--selftest")) System.exit(SelfTest.run(args.length > 1 ? args[1] : null));
         System.setProperty("apple.awt.application.name", "AblejossLink");
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) { }
         SwingUtilities.invokeLater(() -> new Prep().show(args.length > 0 ? new File(args[0]) : null));
