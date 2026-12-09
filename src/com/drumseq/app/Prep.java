@@ -292,15 +292,26 @@ public final class Prep {
         kitBtn.setToolTipText("Sur l'appareil : chaque son a la même ligne dans tous les morceaux de la setlist "
                 + "(tes retouches sont gardées) — la table de mixage de JossLink règle chaque son une fois pour toutes");
         kitBtn.addActionListener(e -> harmonizeDevice());
-        JPanel btns = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
-        btns.add(kitBtn);
-        btns.add(oneBtn);
-        btns.add(sendBtn);
-        btns.add(exportBtn);
+        // deux lignes de boutons : la setlist (créer, envoyer), puis un morceau seul et le kit de l'appareil
+        JPanel btns = new JPanel(new java.awt.GridLayout(2, 1, 0, 4));
+        JPanel row1 = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        row1.add(sendBtn);
+        row1.add(exportBtn);
+        JPanel row2 = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.RIGHT, 6, 0));
+        row2.add(kitBtn);
+        row2.add(oneBtn);
+        btns.add(row2);
+        btns.add(row1);
         bottom.add(btns, BorderLayout.EAST);
         frame.add(bottom, BorderLayout.SOUTH);
 
-        frame.setSize(1150, 760);
+        java.awt.Rectangle scr = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        frame.setSize(Math.min(1150, scr.width), Math.min(760, scr.height));
+        try { // logo dans la barre de titre et la barre des tâches (Windows, Linux)
+            java.net.URL logo = Prep.class.getResource("/logo.png");
+            if (logo != null) frame.setIconImage(javax.imageio.ImageIO.read(logo));
+        } catch (Exception ignored) {
+        }
         frame.setLocationRelativeTo(null);
         frame.setVisible(true);
 

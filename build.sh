@@ -22,6 +22,7 @@ javac -encoding UTF-8 -source 17 -target 17 -Xlint:-options -d build/classes \
 
 echo "→ JAR"
 printf 'Main-Class: com.drumseq.app.Prep\n' > build/manifest.txt
+cp icon/logo_256.png build/classes/logo.png
 jar cfm build/ablejosslink.jar build/manifest.txt -C build/classes .
 
 echo "→ Java embarqué"

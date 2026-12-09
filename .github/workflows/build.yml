@@ -45,6 +45,7 @@ jobs:
           find shared src -name '*.java' > build/sources.txt
           javac -encoding UTF-8 -source 17 -target 17 -Xlint:-options -d build/classes @build/sources.txt
           printf 'Main-Class: com.drumseq.app.Prep\n' > build/manifest.txt
+          cp icon/logo_256.png build/classes/logo.png
           jar cfm build/jar/ablejosslink.jar build/manifest.txt -C build/classes .
 
       - name: Fabriquer l'application
