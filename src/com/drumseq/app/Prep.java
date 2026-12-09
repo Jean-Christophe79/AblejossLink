@@ -82,6 +82,7 @@ public final class Prep {
     private boolean filling;
 
     public static void main(String[] args) {
+        if (args.length > 0 && args[0].equals("--selftest")) System.exit(SelfTest.run());
         System.setProperty("apple.awt.application.name", "AblejossLink");
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) { }
         SwingUtilities.invokeLater(() -> new Prep().show(args.length > 0 ? new File(args[0]) : null));
@@ -108,9 +109,9 @@ public final class Prep {
         dirRow.add(reload);
         dirRow.add(dirLbl);
         top.add(dirRow, BorderLayout.CENTER);
-        JButton backup = new JButton("Sauvegarder l'appareil sur le Mac…");
+        JButton backup = new JButton("Sauvegarder l'appareil sur " + Os.THE + "…");
         backup.setToolTipText("Copie tout le dossier JossLink du téléphone / de la tablette (morceaux, sons, setlists, "
-                + "kits, patterns) dans un dossier daté du Mac, par câble USB");
+                + "kits, patterns) dans un dossier daté sur " + Os.THE + ", par câble USB");
         backup.addActionListener(e -> backupDevice());
         JPanel backupRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
         backupRow.add(backup);
@@ -350,6 +351,13 @@ public final class Prep {
     // ------------------------------------------------------------------ dossier et projets
 
     private void chooseDir() {
+        if (!Os.MAC) { // le sélecteur de dossiers natif n'existe que sur Mac
+            javax.swing.JFileChooser fc = new javax.swing.JFileChooser(dir != null ? dir.getParentFile() : null);
+            fc.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
+            fc.setDialogTitle("Dossier de la setlist");
+            if (fc.showOpenDialog(frame) == javax.swing.JFileChooser.APPROVE_OPTION) open(fc.getSelectedFile());
+            return;
+        }
         System.setProperty("apple.awt.fileDialogForDirectories", "true");
         FileDialog fd = new FileDialog(frame, "Dossier de la setlist", FileDialog.LOAD);
         if (dir != null) fd.setDirectory(dir.getParent());
@@ -928,13 +936,13 @@ public final class Prep {
         ta.setWrapStyleWord(true);
         JScrollPane sp = new JScrollPane(ta);
         sp.setPreferredSize(new Dimension(820, 480));
-        Object[] opts = {"Envoyer vers l'appareil (USB)…", "Ouvrir dans le Finder", "Fermer"};
+        Object[] opts = {"Envoyer vers l'appareil (USB)…", Os.OPEN, "Fermer"};
         int c = JOptionPane.showOptionDialog(frame, sp, "AblejossLink", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.INFORMATION_MESSAGE, null, opts, opts[0]);
         if (c == 0) {
             sendToDevice(out, null);
         } else if (c == 1) {
-            try { Desktop.getDesktop().open(out); } catch (Exception ignored) { }
+            Os.open(out);
         }
     }
 
@@ -976,8 +984,8 @@ public final class Prep {
         }
         final String adb = PrepSend.findAdb();
         if (adb == null) {
-            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur ce Mac.\n\n"
-                    + "Installe Android Studio, ou dans le Terminal : brew install android-platform-tools\n"
+            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur " + Os.THIS + ".\n\n"
+                    + Os.adbHelp() + "\n"
                     + "Sinon, copie le dossier à la main (Android File Transfer, OpenMTP…).",
                     "AblejossLink", JOptionPane.WARNING_MESSAGE);
             return;
@@ -992,7 +1000,7 @@ public final class Prep {
             if (ok.isEmpty()) {
                 status.setText("Aucun appareil prêt.");
                 JOptionPane.showMessageDialog(frame, unauthorized
-                        ? "L'appareil est branché mais n'a pas encore autorisé ce Mac.\n\n"
+                        ? "L'appareil est branché mais n'a pas encore autorisé " + Os.THIS + ".\n\n"
                         + "Déverrouille-le : à la question « Autoriser le débogage USB ? », coche "
                         + "« Toujours autoriser » puis Autoriser. Puis réessaie."
                         : "Aucun téléphone ni tablette trouvé.\n\n"
@@ -1111,8 +1119,8 @@ public final class Prep {
     private void withDevice(DeviceTask task) {
         final String adb = PrepSend.findAdb();
         if (adb == null) {
-            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur ce Mac.\n\n"
-                    + "Installe Android Studio, ou dans le Terminal : brew install android-platform-tools",
+            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur " + Os.THIS + ".\n\n"
+                    + Os.adbHelp(),
                     "AblejossLink", JOptionPane.WARNING_MESSAGE);
             return;
         }
@@ -1122,7 +1130,7 @@ public final class Prep {
             if (ok.isEmpty()) {
                 status.setText("Aucun appareil prêt.");
                 JOptionPane.showMessageDialog(frame, "Aucun téléphone ni tablette prêt : branche-le en USB, "
-                        + "déverrouille-le et autorise ce Mac (débogage USB).", "AblejossLink",
+                        + "déverrouille-le et autorise " + Os.THIS + " (débogage USB).", "AblejossLink",
                         JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
@@ -1286,8 +1294,11 @@ public final class Prep {
     // ------------------------------------------------------------------ sauvegarde de l'appareil
 
     private File backupRoot() {
-        return new File(prefs.get("backupDir", new File(System.getProperty("user.home"),
-                "Music/JossLink Sauvegardes").getAbsolutePath()));
+        File home = new File(System.getProperty("user.home"));
+        File music = new File(home, "Music");
+        if (!music.isDirectory() && new File(home, "Musique").isDirectory()) music = new File(home, "Musique");
+        if (!music.isDirectory()) music = home;
+        return new File(prefs.get("backupDir", new File(music, "JossLink Sauvegardes").getAbsolutePath()));
     }
 
     /** Copie tout le dossier JossLink de l'appareil dans un dossier daté du Mac. */
@@ -1319,16 +1330,13 @@ public final class Prep {
                 return n;
             }, n -> {
                 status.setText(String.format(Locale.FRENCH, "Sauvegarde faite : %d fichier(s).", n[0]));
-                Object[] o2 = {"Ouvrir dans le Finder", "OK"};
+                Object[] o2 = {Os.OPEN, "OK"};
                 int k = JOptionPane.showOptionDialog(frame, String.format(Locale.FRENCH,
                         "✓ « %s » est sauvegardé : %d morceau(x), %d son(s), %d fichier(s) en tout.%n%n%s",
                         d.label, n[1], n[2], n[0], dest.getAbsolutePath()), "AblejossLink",
                         JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, o2, o2[0]);
                 if (k == 0) {
-                    try {
-                        java.awt.Desktop.getDesktop().open(dest);
-                    } catch (Exception ignored) {
-                    }
+                    Os.open(dest);
                 }
             });
         });
@@ -1342,8 +1350,9 @@ public final class Prep {
             if (x.isDirectory()) { count(x, n); continue; }
             n[0]++;
             String p = x.getPath();
-            if (p.contains("/Morceaux/") && p.endsWith(".json")) n[1]++;
-            if (p.contains("/Sons/")) n[2]++;
+            String sep = File.separator;
+            if (p.contains(sep + "Morceaux" + sep) && p.endsWith(".json")) n[1]++;
+            if (p.contains(sep + "Sons" + sep)) n[2]++;
         }
     }
 }

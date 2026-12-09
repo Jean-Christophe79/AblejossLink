@@ -27,20 +27,38 @@ final class PrepSend {
 
     private PrepSend() { }
 
-    /** L'outil adb : Android Studio, Homebrew, ou le PATH. null s'il est introuvable. */
+    /** L'outil adb : Android Studio, Homebrew, winget, paquets Linux, ou le PATH. null s'il est introuvable. */
     static String findAdb() {
         String home = System.getProperty("user.home");
-        String[] cands = {
-                home + "/Library/Android/sdk/platform-tools/adb",
-                "/opt/homebrew/bin/adb",
-                "/usr/local/bin/adb",
-        };
-        for (String c : cands) if (new File(c).canExecute()) return c;
-        String path = System.getenv("PATH");
-        if (path != null) {
-            for (String d : path.split(":")) {
-                File f = new File(d, "adb");
-                if (f.canExecute()) return f.getAbsolutePath();
+        java.util.List<String> cands = new ArrayList<>();
+        for (String env : new String[]{"ANDROID_HOME", "ANDROID_SDK_ROOT"}) {
+            String v = System.getenv(env);
+            if (v != null) cands.add(v + "/platform-tools/adb" + (Os.WIN ? ".exe" : ""));
+        }
+        if (Os.WIN) {
+            String la = System.getenv("LOCALAPPDATA");
+            if (la != null) {
+                cands.add(la + "\\Android\\Sdk\\platform-tools\\adb.exe");
+                cands.add(la + "\\Microsoft\\WinGet\\Links\\adb.exe");
+            }
+            cands.add(home + "\\scoop\\shims\\adb.exe");
+            cands.add("C:\\ProgramData\\chocolatey\\bin\\adb.exe");
+        } else {
+            cands.add(home + "/Library/Android/sdk/platform-tools/adb");
+            cands.add(home + "/Android/Sdk/platform-tools/adb");
+            cands.add("/opt/homebrew/bin/adb");
+            cands.add("/usr/local/bin/adb");
+            cands.add("/usr/bin/adb");
+        }
+        for (String c : cands) if (new File(c).isFile() && new File(c).canExecute()) return c;
+        String w = Os.which("adb");
+        if (w != null) return w;
+        if (Os.WIN && System.getenv("LOCALAPPDATA") != null) { // winget : le dossier du paquet
+            File pk = new File(System.getenv("LOCALAPPDATA"), "Microsoft/WinGet/Packages");
+            File[] ds = pk.listFiles((d, n) -> n.startsWith("Google.PlatformTools"));
+            if (ds != null) for (File d : ds) {
+                File f = new File(d, "platform-tools/adb.exe");
+                if (f.isFile()) return f.getAbsolutePath();
             }
         }
         return null;

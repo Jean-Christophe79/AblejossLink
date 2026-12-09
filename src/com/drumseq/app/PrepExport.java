@@ -154,8 +154,8 @@ final class PrepExport {
             for (PrepProject.AudioPart part : parts) {
                 k++;
                 String base = cleanName(pp.name) + (parts.size() > 1 ? " (" + k + ")" : "");
-                String file = base + ".flac";
-                for (int n = 2; usedSounds.contains(file); n++) file = base + " " + n + ".flac";
+                String file = base + AUDIO_EXT;
+                for (int n = 2; usedSounds.contains(file); n++) file = base + " " + n + AUDIO_EXT;
                 usedSounds.add(file);
                 convert(part.src, part.from, part.to, new File(soundsDir, file), 1);
                 s.clips.add(new Song.AudioClip(file, part.step));
@@ -264,8 +264,8 @@ final class PrepExport {
                         + " » (le plus joué) est utilisé.");
             }
             String base = cleanName(pp.name + " - " + pad.name);
-            String file = base + ".flac";
-            for (int k = 2; usedSounds.contains(file); k++) file = base + " " + k + ".flac";
+            String file = base + AUDIO_EXT;
+            for (int k = 2; usedSounds.contains(file); k++) file = base + " " + k + AUDIO_EXT;
             usedSounds.add(file);
             double from = 0, to = Double.MAX_VALUE;
             if (pad.sampleRate > 0 && pad.sampleStart >= 0 && pad.sampleEnd > pad.sampleStart) {
@@ -289,18 +289,130 @@ final class PrepExport {
 
     // ------------------------------------------------------------------ audio
 
-    /** Extrait [from, to] (secondes) du fichier, au gain donné (1 = tel quel), en FLAC 16 bits (outil afconvert du Mac). */
+    /** Sons créés : FLAC sur Mac (afconvert, sans perte et plus léger), WAV 16 bits ailleurs. */
+    static final String AUDIO_EXT = Os.MAC ? ".flac" : ".wav";
+
+    /** Extrait [from, to] (secondes) du fichier, au gain donné (1 = tel quel), en FLAC (Mac) ou WAV 16 bits. */
     static void convert(File src, double from, double to, File out, double gain) throws Exception {
+        if (!Os.MAC || Boolean.getBoolean("ablejoss.javaAudio")) {
+            File wav = File.createTempFile("josslink", ".wav");
+            try {
+                toWav16(src, wav);
+                if (out.exists()) out.delete();
+                trimWav(wav, out, from, to, gain);
+            } finally {
+                wav.delete();
+            }
+            return;
+        }
         File wav = File.createTempFile("josslink", ".wav");
         File cut = File.createTempFile("josslink-cut", ".wav");
         try {
             exec("afconvert", "-f", "WAVE", "-d", "LEI16", src.getAbsolutePath(), wav.getAbsolutePath());
-            trimWav(wav, cut, from, to, gain);
+            trimWav(wav, cut, from, to, gain, 8192);
             if (out.exists()) out.delete();
             exec("afconvert", "-f", "flac", "-d", "flac", cut.getAbsolutePath(), out.getAbsolutePath());
         } finally {
             wav.delete();
             cut.delete();
+        }
+    }
+
+    /**
+     * Fichier audio → WAV PCM 16 bits. WAV et AIFF (8, 16, 24, 32 bits, flottant) sont lus en Java ;
+     * les autres formats (MP3, FLAC, OGG, M4A…) passent par ffmpeg s'il est installé.
+     */
+    static void toWav16(File src, File dst) throws Exception {
+        String n = src.getName().toLowerCase(Locale.ROOT);
+        if (n.endsWith(".wav") || n.endsWith(".aif") || n.endsWith(".aiff") || n.endsWith(".aifc")) {
+            try {
+                decodePcm(src, dst);
+                return;
+            } catch (javax.sound.sampled.UnsupportedAudioFileException | IOException e) {
+                // format particulier : ffmpeg, s'il est là
+            }
+        }
+        String ff = Os.which("ffmpeg");
+        if (ff == null) {
+            int dot = n.lastIndexOf('.');
+            throw new IOException("format « " + (dot >= 0 ? n.substring(dot + 1) : n) + " » de « " + src.getName()
+                    + " » : installe ffmpeg pour le convertir ("
+                    + (Os.WIN ? "dans PowerShell : winget install Gyan.FFmpeg" : Os.MAC ? "brew install ffmpeg"
+                    : "sudo apt install ffmpeg") + ", puis relance AblejossLink), ou convertis-le en WAV.");
+        }
+        exec(ff, "-v", "error", "-y", "-i", src.getAbsolutePath(), "-c:a", "pcm_s16le", "-f", "wav",
+                dst.getAbsolutePath());
+    }
+
+    private static void decodePcm(File src, File dst) throws Exception {
+        try (javax.sound.sampled.AudioInputStream in = javax.sound.sampled.AudioSystem.getAudioInputStream(src);
+             RandomAccessFile out = new RandomAccessFile(dst, "rw")) {
+            javax.sound.sampled.AudioFormat f = in.getFormat();
+            javax.sound.sampled.AudioFormat.Encoding enc = f.getEncoding();
+            final boolean flt = enc.equals(javax.sound.sampled.AudioFormat.Encoding.PCM_FLOAT);
+            final boolean uns = enc.equals(javax.sound.sampled.AudioFormat.Encoding.PCM_UNSIGNED);
+            if (!flt && !uns && !enc.equals(javax.sound.sampled.AudioFormat.Encoding.PCM_SIGNED))
+                throw new IOException("encodage " + enc);
+            final int bits = f.getSampleSizeInBits(), bps = bits / 8, ch = f.getChannels();
+            final boolean be = f.isBigEndian();
+            if (bits % 8 != 0 || bps < 1 || bps > 8 || ch < 1 || (flt && bps != 4 && bps != 8))
+                throw new IOException("format " + f);
+            final int rate = Math.round(f.getSampleRate());
+            out.setLength(0);
+            out.write(new byte[44]);
+            byte[] ib = new byte[bps * ch * 4096];
+            byte[] ob = new byte[2 * ch * 4096];
+            long total = 0;
+            int have = 0;
+            while (true) {
+                int k = in.read(ib, have, ib.length - have);
+                if (k < 0) break;
+                have += k;
+                int whole = have / bps;
+                int o = 0;
+                for (int i = 0; i < whole; i++) {
+                    int p = i * bps;
+                    long v = 0;
+                    for (int j = 0; j < bps; j++) {
+                        int b = ib[p + (be ? j : bps - 1 - j)] & 0xFF;
+                        v = (v << 8) | b;
+                    }
+                    int s16;
+                    if (flt) {
+                        double d = bps == 4 ? Float.intBitsToFloat((int) v) : Double.longBitsToDouble(v);
+                        s16 = (int) Math.round(Math.max(-1, Math.min(1, d)) * 32767);
+                    } else if (uns) {
+                        s16 = (int) ((v - (1L << (bits - 1))) << 16 >> bits);
+                    } else {
+                        v = v << (64 - bits) >> (64 - bits); // signe
+                        s16 = bits <= 16 ? (int) (v << (16 - bits))
+                                : (int) Math.max(-32768, Math.min(32767, (v + (1L << (bits - 17))) >> (bits - 16)));
+                    }
+                    ob[o++] = (byte) s16;
+                    ob[o++] = (byte) (s16 >> 8);
+                }
+                out.write(ob, 0, o);
+                total += o;
+                int rest = have - whole * bps;
+                System.arraycopy(ib, whole * bps, ib, 0, rest);
+                have = rest;
+            }
+            byte[] h = new byte[44];
+            put(h, 0, "RIFF");
+            le32(h, 4, (int) (36 + total));
+            put(h, 8, "WAVE");
+            put(h, 12, "fmt ");
+            le32(h, 16, 16);
+            le16(h, 20, 1);
+            le16(h, 22, ch);
+            le32(h, 24, rate);
+            le32(h, 28, rate * ch * 2);
+            le16(h, 32, ch * 2);
+            le16(h, 34, 16);
+            put(h, 36, "data");
+            le32(h, 40, (int) total);
+            out.seek(0);
+            out.write(h);
         }
     }
 
@@ -322,6 +434,14 @@ final class PrepExport {
 
     /** Copie la portion [from, to] (secondes) d'un WAV PCM 16 bits dans un nouveau WAV. */
     static void trimWav(File in, File out, double from, double to, double gain) throws IOException {
+        trimWav(in, out, from, to, gain, 0);
+    }
+
+    /**
+     * Idem, complété par du silence jusqu'à « minFrames » images : l'encodeur FLAC du Mac (afconvert)
+     * produit un fichier vide pour un son plus court qu'un bloc (≈ 4 600 images, 0,1 s).
+     */
+    static void trimWav(File in, File out, double from, double to, double gain, long minFrames) throws IOException {
         final boolean scale = Math.abs(gain - 1) > 1e-4;
         try (RandomAccessFile f = new RandomAccessFile(in, "r")) {
             byte[] h = new byte[12];
@@ -355,10 +475,11 @@ final class PrepExport {
             long a = Math.max(0, Math.min(frames, Math.round(from * rate)));
             long b = Math.max(a, Math.min(frames, Math.round(to * rate)));
             long bytes = (b - a) * frameBytes;
+            long pad = Math.max(0, minFrames - (b - a)) * frameBytes;
             try (OutputStream o = new java.io.BufferedOutputStream(new FileOutputStream(out), 1 << 16)) {
                 byte[] hd = new byte[44];
                 put(hd, 0, "RIFF");
-                le32(hd, 4, (int) (36 + bytes));
+                le32(hd, 4, (int) (36 + bytes + pad));
                 put(hd, 8, "WAVE");
                 put(hd, 12, "fmt ");
                 le32(hd, 16, 16);
@@ -369,7 +490,7 @@ final class PrepExport {
                 le16(hd, 32, frameBytes);
                 le16(hd, 34, 16);
                 put(hd, 36, "data");
-                le32(hd, 40, (int) bytes);
+                le32(hd, 40, (int) (bytes + pad));
                 o.write(hd);
                 f.seek(dataOff + a * frameBytes);
                 byte[] buf = new byte[1 << 16];
@@ -388,6 +509,7 @@ final class PrepExport {
                     o.write(buf, 0, n);
                     left -= n;
                 }
+                for (long z = pad; z > 0; z -= Math.min(z, buf.length)) o.write(new byte[(int) Math.min(z, buf.length)]);
             }
         }
     }

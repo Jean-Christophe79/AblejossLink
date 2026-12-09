@@ -1,0 +1,122 @@
+# Fabrique AblejossLink pour Windows et Linux (le Mac est fait avec build.sh),
+# lance son auto-test et une capture d'écran, puis joint les fichiers à la release.
+name: Windows et Linux
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [multiplateforme]
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+            icon: icon/logo.ico
+          - os: ubuntu-22.04
+            label: Linux
+            icon: icon/logo_256.png
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Compiler
+        run: |
+          VERSION=$(grep '^VERSION=' build.sh | cut -d= -f2)
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          mkdir -p build/classes build/jar
+          find shared src -name '*.java' > build/sources.txt
+          javac -encoding UTF-8 -source 17 -target 17 -Xlint:-options -d build/classes @build/sources.txt
+          printf 'Main-Class: com.drumseq.app.Prep\n' > build/manifest.txt
+          jar cfm build/jar/ablejosslink.jar build/manifest.txt -C build/classes .
+
+      - name: Fabriquer l'application
+        run: |
+          jpackage --type app-image --name AblejossLink --app-version "$VERSION" \
+            --input build/jar --main-jar ablejosslink.jar --main-class com.drumseq.app.Prep \
+            --add-modules java.base,java.desktop,java.prefs,java.xml \
+            --java-options "-Dfile.encoding=UTF-8" \
+            --icon "${{ matrix.icon }}" --dest dist
+          ls -R dist | head -20
+
+      - name: Auto-test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\AblejossLink\runtime\bin\java.exe" `
+            -ArgumentList "-Dfile.encoding=UTF-8","-cp","dist\AblejossLink\app\ablejosslink.jar","com.drumseq.app.Prep","--selftest" `
+            -NoNewWindow -Wait -PassThru -RedirectStandardOutput selftest.txt
+          Get-Content selftest.txt
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - name: Auto-test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dist/AblejossLink/lib/runtime/bin/java -cp dist/AblejossLink/lib/app/ablejosslink.jar \
+            com.drumseq.app.Prep --selftest | tee selftest.txt
+
+      - name: Capture d'écran (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Start-Process "dist\AblejossLink\AblejossLink.exe"
+          Start-Sleep -Seconds 15
+          Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+          $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $img = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          $g = [System.Drawing.Graphics]::FromImage($img)
+          $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+          $img.Save("screenshot.png")
+          Get-Process AblejossLink -ErrorAction SilentlyContinue | Stop-Process -Force
+
+      - name: Capture d'écran (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq xvfb imagemagick >/dev/null
+          Xvfb :99 -screen 0 1280x800x24 & sleep 2
+          DISPLAY=:99 dist/AblejossLink/bin/AblejossLink & sleep 15
+          DISPLAY=:99 import -window root screenshot.png
+          pkill -f ablejosslink.jar || true
+
+      - name: Emballer
+        run: |
+          cd dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -tzip "../AblejossLink-Windows.zip" AblejossLink >/dev/null
+          else
+            tar czf "../AblejossLink-Linux.tar.gz" AblejossLink
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AblejossLink-${{ matrix.label }}
+          path: |
+            AblejossLink-Windows.zip
+            AblejossLink-Linux.tar.gz
+            selftest.txt
+            screenshot.png
+          if-no-files-found: ignore
+
+      - name: Joindre à la release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          f=AblejossLink-Windows.zip; [ "$RUNNER_OS" = "Linux" ] && f=AblejossLink-Linux.tar.gz
+          gh release upload "${{ github.event.release.tag_name }}" "$f" --clobber
