@@ -4,8 +4,6 @@ name: Windows et Linux
 
 on:
   workflow_dispatch:
-  push:
-    branches: [multiplateforme]
   release:
     types: [published]
 

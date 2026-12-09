@@ -11,7 +11,7 @@ fi
 export PATH="$JAVA_HOME/bin:$PATH"
 
 NAME="AblejossLink"
-VERSION=1.6
+VERSION=1.7
 
 rm -rf build "$NAME.app"
 mkdir -p build/classes
