@@ -69,6 +69,9 @@ public final class Prep {
     private final JComboBox<String> drumBox = new JComboBox<>();
     private final JComboBox<String> audioBox = new JComboBox<>();
     private final JComboBox<String> howBox = new JComboBox<>(HOW);
+    /** Ce qu'on importe de chaque morceau : l'arrangement et / ou les clips de Session. */
+    private final JCheckBox arrChk = new JCheckBox("Arrangement (le morceau enchaîné, avec la piste audio)");
+    private final JCheckBox sesChk = new JCheckBox("Session (chaque clip → une séquence en plus)");
     private final NotesModel notes = new NotesModel();
     private JTable table;
     private final JCheckBox chain = new JCheckBox("Enchaîner les morceaux sans arrêt dans la setlist");
@@ -85,13 +88,17 @@ public final class Prep {
         if (args.length > 0 && args[0].equals("--selftest")) System.exit(SelfTest.run(args.length > 1 ? args[1] : null));
         System.setProperty("apple.awt.application.name", "AblejossLink");
         try { UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName()); } catch (Exception ignored) { }
-        SwingUtilities.invokeLater(() -> new Prep().show(args.length > 0 ? new File(args[0]) : null));
+        JossWin.start(args.length > 0 ? new File(args[0]) : null);
     }
 
-    private void show(File start) {
+    /** Ouverte depuis la fenêtre principale : la fermer ne quitte pas AblejossLink. */
+    boolean secondary;
+
+    void show(File start) {
         loadNames();
         loadSamples();
-        frame.setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        frame.setDefaultCloseOperation(secondary ? JFrame.DISPOSE_ON_CLOSE : JFrame.EXIT_ON_CLOSE);
+        if (secondary) frame.setTitle("AblejossLink · créer une setlist depuis Ableton");
         frame.setLayout(new BorderLayout(8, 8));
         frame.getRootPane().setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
 
@@ -114,11 +121,6 @@ public final class Prep {
                 + "kits, patterns) dans un dossier daté sur " + Os.THE + ", par câble USB");
         backup.addActionListener(e -> backupDevice());
         JPanel backupRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
-        JButton device = new JButton("Appareil…");
-        device.setToolTipText("Compare une setlist du téléphone / de la tablette avec " + Os.THE + ", dans les deux sens, "
-                + "et ajoute un projet Ableton à une setlist de l'appareil");
-        device.addActionListener(e -> PrepDevice.open(this));
-        backupRow.add(device);
         backupRow.add(backup);
         top.add(backupRow, BorderLayout.EAST);
         frame.add(top, BorderLayout.NORTH);
@@ -176,6 +178,18 @@ public final class Prep {
         g.fill = GridBagConstraints.HORIZONTAL;
         g.weightx = 1;
         form.add(howBox, g);
+        g.gridy = 3;
+        g.weightx = 0;
+        g.fill = GridBagConstraints.NONE;
+        form.add(new JLabel("Importer :"), g);
+        JPanel what = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, 0, 0));
+        what.add(arrChk);
+        what.add(sesChk);
+        g.fill = GridBagConstraints.HORIZONTAL;
+        g.weightx = 1;
+        form.add(what, g);
+        arrChk.addActionListener(e -> { if (!arrChk.isSelected() && !sesChk.isSelected()) sesChk.setSelected(true); onChoice(); });
+        sesChk.addActionListener(e -> { if (!arrChk.isSelected() && !sesChk.isSelected()) arrChk.setSelected(true); onChoice(); });
         drumBox.addActionListener(e -> onChoice());
         audioBox.addActionListener(e -> onChoice());
         howBox.addActionListener(e -> onChoice());
@@ -579,6 +593,8 @@ public final class Prep {
             drumBox.setEnabled(false);
             audioBox.setEnabled(false);
             howBox.setEnabled(false);
+            arrChk.setEnabled(false);
+            sesChk.setEnabled(false);
             filling = false;
             return;
         }
@@ -609,6 +625,10 @@ public final class Prep {
         int a = audioBox.getSelectedIndex();
         cur.audio = a <= 0 ? null : cur.project.audioTracks.get(a - 1);
         cur.how = HOW_VAL[Math.max(0, howBox.getSelectedIndex())];
+        if (cur.arrangementMode() && cur.hasSession()) {
+            cur.withArrangement = arrChk.isSelected();
+            cur.withSession = sesChk.isSelected();
+        }
         guessNotes(cur);
         refresh();
     }
@@ -616,7 +636,15 @@ public final class Prep {
     private void refresh() {
         report.setText(String.join("\n", cur.report()));
         report.setCaretPosition(0);
-        howBox.setEnabled(cur.arrangementMode());
+        boolean both = cur.arrangementMode() && cur.hasSession();
+        boolean f = filling;
+        filling = true;
+        arrChk.setSelected(cur.useArrangement());
+        sesChk.setSelected(cur.useSession());
+        filling = f;
+        arrChk.setEnabled(both);
+        sesChk.setEnabled(both);
+        howBox.setEnabled(cur.useArrangement());
         notes.set(cur);
         list.repaint();
     }
@@ -856,11 +884,55 @@ public final class Prep {
 
     // ------------------------------------------------------------------ création du dossier
 
-    /** Dossier préparé pour JossLink, à côté du dossier de la setlist. */
-    File outDir() { return new File(dir.getParentFile(), dir.getName() + " - pour JossLink"); }
+    /** Appelé quand le dossier de la setlist vient d'être créé (la fenêtre principale l'ouvre). */
+    java.util.function.Consumer<File> onCreated;
+
+    private String outKey() { return "out." + Integer.toHexString(dir.getAbsolutePath().hashCode()); }
+
+    /**
+     * Dossier de la setlist pour JossLink : celui choisi pour ce dossier Ableton (il porte le nom de la setlist),
+     * sinon l'ancien « … - pour JossLink » à côté du dossier Ableton.
+     */
+    File outDir() {
+        String p = prefs.get(outKey(), null);
+        if (p != null) return new File(p);
+        return new File(dir.getParentFile(), dir.getName() + " - pour JossLink");
+    }
+
+    /** Pas encore de dossier pour cette setlist : demande où le créer ; il prend le nom de la setlist. */
+    private boolean chooseOutDir() {
+        if (prefs.get(outKey(), null) != null || outDir().isDirectory()) return true;
+        String name = PrepExport.cleanName(dir.getName());
+        String last = prefs.get("jossDir", null);
+        File start = last != null && new File(last).getParentFile() != null ? new File(last).getParentFile()
+                : dir.getParentFile().getParentFile();
+        if (JOptionPane.showConfirmDialog(frame, "La setlist « " + name + " » va être créée dans un dossier qui porte "
+                + "son nom : « " + name + " ».\n\nChoisis maintenant où placer ce dossier sur " + Os.THE + ".",
+                "Emplacement de la setlist", JOptionPane.OK_CANCEL_OPTION, JOptionPane.INFORMATION_MESSAGE)
+                != JOptionPane.OK_OPTION) return false;
+        while (true) {
+            File where = Os.chooseDir(frame, "Où créer le dossier de la setlist « " + name + " » ?", start);
+            if (where == null) return false;
+            File out = new File(where, name);
+            String why = null;
+            if (out.getAbsoluteFile().equals(dir.getAbsoluteFile()) || where.getAbsoluteFile().equals(dir.getAbsoluteFile()))
+                why = "C'est le dossier des projets Ableton : choisis un autre endroit (le dossier de la setlist "
+                        + "porte le même nom).";
+            else if (out.exists() && !JossFolder.looksLike(out))
+                why = "Il y a déjà un dossier « " + name + " » à cet endroit, qui n'est pas une setlist JossLink : "
+                        + "choisis un autre emplacement.";
+            if (why == null) {
+                prefs.put(outKey(), out.getAbsolutePath());
+                return true;
+            }
+            JOptionPane.showMessageDialog(frame, why, "AblejossLink", JOptionPane.WARNING_MESSAGE);
+            start = where;
+        }
+    }
 
     private void export() {
         if (dir == null || listModel.isEmpty()) return;
+        if (!chooseOutDir()) return;
         List<PrepProject> news = newProjects();
         if (!news.isEmpty()) {
             Object[] opts = {"Seulement les nouveaux (" + news.size() + ")", "Tout recréer", "Annuler"};
@@ -905,6 +977,7 @@ public final class Prep {
 
     /** Crée le dossier pour JossLink : tous les morceaux, ou seulement « only ». */
     private void export(final java.util.Set<PrepProject> only, final boolean sendAfter) {
+        if (!chooseOutDir()) return;
         final File out = outDir();
         final List<PrepProject> ps = new ArrayList<>();
         for (int i = 0; i < listModel.size(); i++) ps.add(listModel.get(i));
@@ -929,6 +1002,7 @@ public final class Prep {
                 }
                 status.setText(String.format(Locale.FRENCH, "%d morceau(x) prêt(s)%s", r.songs,
                         r.failed > 0 ? " · " + r.failed + " ignoré(s)" : ""));
+                if (r.songs > 0 && onCreated != null) onCreated.accept(out);
                 if (sendAfter && r.songs > 0 && only != null && only.size() == 1) {
                     sendToDevice(out, relOf(only.iterator().next()));
                     return;
@@ -998,15 +1072,8 @@ public final class Prep {
                     JOptionPane.INFORMATION_MESSAGE);
             return;
         }
-        final String adb = PrepSend.findAdb();
-        if (adb == null) {
-            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur " + Os.THIS + ".\n\n"
-                    + Os.adbHelp() + "\n"
-                    + "Sinon, copie le dossier à la main (Android File Transfer, OpenMTP…).",
-                    "AblejossLink", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        background("Recherche de l'appareil…", () -> PrepSend.devices(adb), list -> {
+        final String adb = PrepSend.findAdb();   // sans adb : seule la MPC (réseau) est cherchée
+        background("Recherche de l'appareil…", () -> PrepSend.allDevices(adb), list -> {
             List<PrepSend.Device> ok = new ArrayList<>();
             boolean unauthorized = false;
             for (PrepSend.Device d : list) {
@@ -1024,7 +1091,8 @@ public final class Prep {
                         + "2. Active le « débogage USB » (une seule fois) : Paramètres → À propos du téléphone → "
                         + "Informations sur le logiciel → touche 7 fois « Numéro de version » ; puis Paramètres → "
                         + "Options de développement → Débogage USB.\n"
-                        + "3. Accepte « Autoriser le débogage USB ? » sur l'appareil, puis réessaie.",
+                        + "3. Accepte « Autoriser le débogage USB ? » sur l'appareil, puis réessaie."
+                        + PrepSend.noDeviceHint(adb),
                         "AblejossLink", JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
@@ -1133,20 +1201,14 @@ public final class Prep {
 
     /** Trouve l'appareil branché et son dossier JossLink, puis lance « task » (messages d'aide sinon). */
     void withDevice(DeviceTask task) {
-        final String adb = PrepSend.findAdb();
-        if (adb == null) {
-            JOptionPane.showMessageDialog(frame, "L'outil « adb » d'Android est introuvable sur " + Os.THIS + ".\n\n"
-                    + Os.adbHelp(),
-                    "AblejossLink", JOptionPane.WARNING_MESSAGE);
-            return;
-        }
-        background("Recherche de l'appareil…", () -> PrepSend.devices(adb), list -> {
+        final String adb = PrepSend.findAdb();   // sans adb : seule la MPC (réseau) est cherchée
+        background("Recherche de l'appareil…", () -> PrepSend.allDevices(adb), list -> {
             List<PrepSend.Device> ok = new ArrayList<>();
             for (PrepSend.Device d : list) if (d.state.equals("device")) ok.add(d);
             if (ok.isEmpty()) {
                 status.setText("Aucun appareil prêt.");
                 JOptionPane.showMessageDialog(frame, "Aucun téléphone ni tablette prêt : branche-le en USB, "
-                        + "déverrouille-le et autorise " + Os.THIS + " (débogage USB).", "AblejossLink",
+                        + "déverrouille-le et autorise " + Os.THIS + " (débogage USB)." + PrepSend.noDeviceHint(adb), "AblejossLink",
                         JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
@@ -1309,7 +1371,9 @@ public final class Prep {
 
     // ------------------------------------------------------------------ sauvegarde de l'appareil
 
-    private File backupRoot() {
+    private File backupRoot() { return backupRoot(prefs); }
+
+    static File backupRoot(Preferences prefs) {
         File home = new File(System.getProperty("user.home"));
         File music = new File(home, "Music");
         if (!music.isDirectory() && new File(home, "Musique").isDirectory()) music = new File(home, "Musique");
@@ -1321,8 +1385,7 @@ public final class Prep {
     private void backupDevice() {
         withDevice((adb, d, root) -> {
             Object[] opts = {"Sauvegarder", "Autre dossier…", "Annuler"};
-            int c = JOptionPane.showOptionDialog(frame, "<html>Sauvegarder tout JossLink de « " + d.label + " » "
-                            + "(morceaux, sons, setlists, kits, patterns) dans :<br><b>" + backupRoot().getAbsolutePath()
+            int c = JOptionPane.showOptionDialog(frame, "<html>" + PrepSend.backupWhat(d) + " dans :<br><b>" + backupRoot().getAbsolutePath()
                             + "</b><br><br>Chaque sauvegarde va dans un nouveau dossier daté ; rien n'est modifié "
                             + "sur l'appareil.<br>Pense à faire Save dans JossLink avant (le morceau marqué ● n'est "
                             + "pas encore dans le dossier).</html>", "Sauvegarde de l'appareil",
@@ -1340,7 +1403,8 @@ public final class Prep {
             final File dest = new File(backupRoot(), new java.text.SimpleDateFormat("yyyy-MM-dd HH'h'mm",
                     Locale.FRENCH).format(new java.util.Date()) + " - " + d.label.replaceAll("[/:\\\\]", "-"));
             background("Sauvegarde de « " + d.label + " »…", () -> {
-                PrepSend.pullDir(adb, d.serial, root, dest);
+                if (PrepSend.isMpc(d.serial)) PrepSend.backupMpc(d.serial, dest);
+                else PrepSend.pullDir(adb, d.serial, root, dest);
                 int[] n = new int[3];
                 count(dest, n);
                 return n;
@@ -1359,7 +1423,7 @@ public final class Prep {
     }
 
     /** n[0] = fichiers, n[1] = morceaux (Morceaux/…/*.json), n[2] = sons (Sons/…). */
-    private static void count(File f, int[] n) {
+    static void count(File f, int[] n) {
         File[] fs = f.listFiles();
         if (fs == null) return;
         for (File x : fs) {

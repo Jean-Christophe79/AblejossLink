@@ -38,6 +38,8 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 
 **Une ligne = un son (appareil)…** : pour le live, chaque son de la setlist prend **la même ligne dans tous les morceaux**, et la table de mixage de JossLink (un niveau par ligne) se règle une fois pour toute la setlist. AblejossLink lit les morceaux **sur l'appareil** (avec tes retouches), reconnaît chaque son par son contenu (le même sample copié dans plusieurs morceaux est un seul son), montre le kit standard proposé puis, après confirmation, déplace les lignes et renvoie les morceaux. Une **sauvegarde** des morceaux de l'appareil est faite avant, dans `Sauvegardes appareil/<date>` du dossier pour JossLink. Le kit est gardé (`kit-setlist.json`) : les morceaux créés ensuite s'y rangent automatiquement.
 
+**Importer un DrumSet…** : une batterie complète dans un seul fichier `.zip`, un son par pad, pour toute la setlist. Le nom de chaque fichier donne le pad et le nom affiché : `PAD1_Grosse_caisse.wav`, `PAD2_Snare.mp3`… jusqu'à `PAD32` (WAV, AIFF, MP3, FLAC). AblejossLink liste les instruments joués dans la setlist et propose un pad pour chacun (d'après son nom, modifiable, avec écoute avant / après) ; un instrument sans pad garde son son. Tu coches les morceaux à changer. Les rythmes, les vélocités et l'arrangement ne changent pas ; les versions d'avant sont dans `Sauvegardes Mac/<date> avant DrumSet`. Synchronise ensuite avec l'appareil : sur la MPC, chaque son arrive sur le pad de son numéro. Un DrumSet peut aussi être créé sur la MPC (MENU, Samples, « Créer un DrumSet ») : choisis alors « Un DrumSet créé sur la MPC… », il est lu par le réseau.
+
 **Appareil…** (en haut à droite) : échange dans les deux sens avec une setlist du téléphone ou de la tablette.
 - **Comparer** : chaque morceau est marqué *identique*, *différent* (avec le plus récent, et le détail : tempo, séquences, notes, niveaux, arrangement, piste audio, instruments, footswitch), *seulement sur l'appareil* ou *seulement sur le Mac*.
 - **Les morceaux de l'appareil sont protégés** : par défaut, rien n'y est réécrit. Pour chaque morceau, la colonne Action propose de le garder, de **récupérer** la version de l'appareil sur le Mac (tes retouches), de la **remplacer** par celle du Mac ou d'**ajouter** un morceau du Mac. « Tout récupérer sur le Mac » remet le Mac à jour d'un coup. Ce qui est remplacé est d'abord sauvegardé.
@@ -46,6 +48,17 @@ Les projets Ableton sont seulement lus, jamais modifiés.
 **Sauvegarder l'appareil sur le Mac…** (en haut à droite) : copie tout le dossier JossLink du téléphone ou de la tablette (morceaux, sons, setlists, kits, patterns) dans un nouveau dossier daté, par défaut `Musique/JossLink Sauvegardes`. Rien n'est modifié sur l'appareil. Fais Save dans JossLink avant : le morceau marqué ● n'est pas encore dans le dossier. Pour restaurer, recopie les fichiers voulus dans `Documents/JossLink` de l'appareil.
 
 Structure attendue d'un projet : une piste MIDI **DRUM** (boîte à rythme) et une piste audio **AUDIO TRACK** (son en parallèle). Si les noms diffèrent, AblejossLink le signale et laisse choisir.
+
+## MPC Live
+
+Une MPC Live qui fait tourner JossLink est reconnue comme un appareil, à côté du téléphone, par le réseau (SSH) :
+envoi, synchronisation dans les deux sens et sauvegarde marchent de la même façon, et rien n'y est remplacé sans
+case cochée. Les morceaux vont dans `/data/mpcseq/JossLink` (même rangement que sur le téléphone).
+
+- **Envoyer dans un groupe de la MPC…** : toute la setlist va dans un groupe, dont tous les morceaux partagent un seul DrumSet de 64 pads. Chaque son prend sa place habituelle (kick en A1, snare en A2…), un même son n'y est qu'une fois. Quand un autre son tient déjà cette place, tu choisis : garder les deux, prendre celui du groupe, ou le changer dans tout le groupe. Un morceau ou une setlist déjà dans le groupe n'est remplacé que si tu le coches.
+- **Récupérer un morceau de la MPC vers Ableton…** : un morceau fait sur la MPC devient un nouveau projet Ableton Live 11 (ou plus récent) : tempo, clips et scènes, notes avec leur vélocité, arrangement, volumes, un Drum Rack avec un sample par pad. La basse et le synthé arrivent en deux pistes : les notes, à brancher sur l'instrument de ton choix, et le son enregistré par la MPC. Les effets de la MPC ne sont pas recréés ; quand la batterie en utilise, son enregistrement est ajouté sur une piste coupée. Rien n'est modifié sur la MPC.
+- La MPC est cherchée sous le nom `mpc-live` (ou à l'adresse donnée par la variable `ABLEJOSS_MPC`).
+- Clé SSH : `~/.ssh/mpcseq_ed25519` (ou celle de `ABLEJOSS_MPC_KEY`).
 
 ## Configuration
 

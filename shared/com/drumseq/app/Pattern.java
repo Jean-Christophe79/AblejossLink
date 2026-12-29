@@ -25,7 +25,28 @@ public class Pattern {
     public volatile int bpm = 120;
     /** Nombre de pas joués : 16, 32 ou 64. */
     public volatile int length = 16;
+    /**
+     * Grille : pas par temps. 4 = doubles croches (binaire, par défaut) ; 3 = triolets de croches ;
+     * 6 = triolets de doubles croches ; 12 = grille fine (binaire et ternaire mélangés). Même en 4/4.
+     * Fichier : « beat », écrit seulement s'il n'est pas 4.
+     */
+    public volatile int beat = 4;
+
+    public static boolean validBeat(int b) { return b == 3 || b == 4 || b == 6 || b == 12; }
+
+    public boolean ternary() { return beat != 4; }
+
+    /** Pas par page de la grille : une mesure de 4/4 (16 en binaire, 12 en triolets), 24 au plus. */
+    public int page() { return Math.min(24, 4 * beat); }
+
+    /** Durée en doubles croches (16 pas binaires = 12 triolets de croches = 1 mesure). */
+    public double sixteenths() { return length * 4.0 / beat; }
+
+    /** Durée arrondie en doubles croches, pour la timeline du morceau. */
+    public int span() { return (int) Math.round(sixteenths()); }
     public final int[][] cells = new int[ROWS][MAX_STEPS];
+    /** Lignes mélodiques de la séquence (mêmes pas que la grille). */
+    public Melody bass = new Melody(), synth = new Melody();
     public static final int LEVEL_MIN_DB = -20;
     public static final int LEVEL_MAX_DB = 6;
     /** Niveau de chaque instrument en dB, de -20 à +6 (0 = niveau d'origine). */
@@ -52,11 +73,19 @@ public class Pattern {
     public static float gain(int db) { return (float) Math.pow(10, db / 20.0); }
 
     /** Nombre de pages de 16 pas (la dernière peut être incomplète, ex. 20 pas = 2 pages). */
-    public int pages() { return (length + PAGE - 1) / PAGE; }
+    public int pages() { return (length + page() - 1) / page(); }
 
     /** 16 → 32 → 64 → 16 */
     public static int nextLength(int len) {
         return len == 16 ? 32 : (len == 32 ? 64 : 16);
+    }
+
+    /** Longueur suivante selon la grille : 1 → 2 → 4 pages (sans dépasser 64 pas) → 1. */
+    public int nextLength() {
+        int pg = page();
+        if (pg == PAGE) return nextLength(length);
+        int n = length < pg ? pg : length < 2 * pg ? 2 * pg : length < 4 * pg ? 4 * pg : pg;
+        return n > MAX_STEPS ? pg : n;
     }
 
     public Pattern copy() {
@@ -64,10 +93,13 @@ public class Pattern {
         p.name = name;
         p.bpm = bpm;
         p.length = length;
+        p.beat = beat;
         p.repeat = repeat;
         p.follow = follow;
         System.arraycopy(levels, 0, p.levels, 0, ROWS);
         for (int r = 0; r < ROWS; r++) System.arraycopy(cells[r], 0, p.cells[r], 0, MAX_STEPS);
+        p.bass = bass.copy();
+        p.synth = synth.copy();
         return p;
     }
 
@@ -76,6 +108,7 @@ public class Pattern {
         o.put("name", name);
         o.put("bpm", bpm);
         o.put("length", length);
+        if (beat != 4) o.put("beat", beat); // grille ternaire (absent = 4, comme les anciens fichiers)
         JSONArray lv = new JSONArray();
         for (int l : levels) lv.put(l);
         o.put("levelsDb", lv);
@@ -106,6 +139,8 @@ public class Pattern {
             }
             o.put("velocity", vel);
         }
+        Melody.put(o, "bass", bass);
+        Melody.put(o, "synth", synth);
         if (trigger != null) o.put("trigger", trigger.toJson());
         if (repeat > 0) {
             o.put("repeat", repeat);
@@ -123,6 +158,8 @@ public class Pattern {
         if (ko != null) p.kit = Kit.fromJson(ko);
         p.bpm = Kit.clamp(o.optInt("bpm", p.bpm), Sequencer.MIN_BPM, Sequencer.MAX_BPM);
         p.length = Kit.clamp(o.optInt("length", 16), 1, MAX_STEPS);
+        int b = o.optInt("beat", 4);
+        p.beat = validBeat(b) ? b : 4;
         p.repeat = Kit.clamp(o.optInt("repeat", 0), 0, MAX_REPEAT);
         p.follow = Math.max(FOLLOW_STOP, o.optInt("follow", FOLLOW_STOP));
         JSONArray db = o.optJSONArray("levelsDb");
@@ -137,6 +174,8 @@ public class Pattern {
             }
             p.levels[i] = Kit.clamp(v, LEVEL_MIN_DB, LEVEL_MAX_DB);
         }
+        p.bass = Melody.fromJson(o.optJSONArray("bass"));
+        p.synth = Melody.fromJson(o.optJSONArray("synth"));
         JSONArray rows = o.optJSONArray("steps");
         JSONArray vel = o.optJSONArray("velocity");
         if (rows != null) {

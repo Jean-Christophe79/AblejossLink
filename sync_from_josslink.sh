@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 SRC="${1:?chemin du dépôt JossLink}/src/com/drumseq/app"
 DST=shared/com/drumseq/app
 mkdir -p "$DST"
-for f in AlsProject AlsImport Song Pattern Kit DrumMaps Trigger Setlist; do
+for f in AlsProject AlsImport Song Pattern Kit Line Melody DrumMaps Trigger Setlist; do
   cp "$SRC/$f.java" "$DST/"
 done
 # Sequencer.java dépend d'Android : on n'en reprend que les constantes utilisées par le code partagé

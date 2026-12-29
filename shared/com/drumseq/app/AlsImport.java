@@ -15,7 +15,10 @@ import java.util.TreeMap;
  *    PARTS = une partie par clip, réduite à sa plus petite boucle (16 / 32 / 48 / 64 pas) ;
  *    EXACT = le découpage qui demande le moins de séquences différentes, sans changer une note ;
  *    SIMPLE = idem, en fusionnant aussi les variantes presque identiques (1 ou 2 coups d'écart).
- * Grille : double-croches (4 pas par temps), mesures en 4/4.
+ * Grille : chaque clip garde la sienne : doubles croches (4 pas par temps), ou triolets de croches (3)
+ * ou de doubles (6) si ses notes y tombent (clips ternaires d'un morceau en 4/4). Le calcul se fait sur
+ * une grille fine (F = 12 cases par temps) ; chaque séquence reprend la grille la plus large qui convient
+ * à ses notes (12 seulement si binaire et ternaire se mélangent dans un même bloc). Mesures en 4/4.
  */
 final class AlsImport {
     static final class Result {
@@ -135,7 +138,53 @@ final class AlsImport {
 
     // ------------------------------------------------------------------ conversion
 
-    private static int step(double beats) { return (int) Math.round(beats * 4); }
+    /** Cases de la grille fine par temps (multiple de 4, 3 et 6). */
+    static final int F = 12;
+
+    private static int step(double beats) { return (int) Math.round(beats * F); }
+
+    /** Position (en cases fines) arrondie à la grille du clip (g pas par temps). */
+    private static int at(double beats, int g) { return (int) Math.round(beats * g) * (F / g); }
+
+    /**
+     * Grille d'un clip : 4 (doubles croches), sauf si ses notes tombent nettement mieux sur des triolets
+     * de croches (3) ou de doubles croches (6).
+     */
+    static int clipBeat(AlsProject.Clip c) {
+        int best = 4;
+        double bestErr = err(c, 4);
+        for (int g : new int[]{3, 6}) {
+            double e = err(c, g);
+            if (e < bestErr * 0.7 - 1e-9) { best = g; bestErr = e; }
+        }
+        return best;
+    }
+
+    /** Écart total (en temps) entre les notes du clip et la grille de g pas par temps. */
+    private static double err(AlsProject.Clip c, int g) {
+        double e = 0;
+        for (double[] n : c.notes) {
+            double x = (n[0] - c.loopStart) * g;
+            e += Math.abs(x - Math.round(x)) / g;
+        }
+        return e;
+    }
+
+    /** Grille la plus large (4, 3, 6, sinon 12 pas par temps) sur laquelle tombent les notes de [a, a+len). */
+    static int beatOf(int[][] cells, int a, int len) {
+        int mask = 0; // positions occupées dans le temps (modulo F)
+        for (int[] row : cells) for (int s = a; s < a + len && s < row.length; s++) if (row[s] != 0) mask |= 1 << ((s - a) % F);
+        for (int g : new int[]{4, 3, 6}) {
+            int u = F / g;
+            boolean ok = true;
+            for (int k = 0; k < F && ok; k++) if ((mask & (1 << k)) != 0 && k % u != 0) ok = false;
+            if (ok) return g;
+        }
+        return F;
+    }
+
+    /** Nombre de pas d'une tranche de len cases fines sur la grille g. */
+    private static int stepsOf(int len, int g) { return Math.max(1, (int) Math.round(len * g / (double) F)); }
 
     /** Une note sur la case : sa vélocité d'Ableton (la plus forte si deux tombent sur la même case). */
     private static void hit(int[][] cells, int row, int s, double vel) {
@@ -167,11 +216,12 @@ final class AlsImport {
         int num = 0;
         for (AlsProject.Clip c : list) {
             num++;
-            int len = Math.max(1, step(c.loopEnd - c.loopStart));
+            int g = clipBeat(c);
+            int len = Math.max(F / g, at(c.loopEnd - c.loopStart, g));
             int[][] cells = new int[Kit.SIZE][len];
             for (double[] n : c.notes) {
                 if (n[0] < c.loopStart - 1e-6 || n[0] >= c.loopEnd - 1e-6) continue;
-                int s = step(n[0] - c.loopStart);
+                int s = at(n[0] - c.loopStart, g);
                 if (s >= len) continue;
                 int row = rowOfNote[(int) n[1]];
                 if (row < 0) { ignore(r, (int) n[1]); continue; }
@@ -297,7 +347,8 @@ final class AlsImport {
         cuts.add(total);
         Map<Integer, String> nameAt = new HashMap<>();
         for (AlsProject.Clip c : arr) {
-            int a = step(c.start - origin), b = Math.min(total, step(c.end - origin));
+            int g = clipBeat(c);
+            int a = at(c.start - origin, g), b = Math.min(total, at(c.end - origin, g));
             cuts.add(a);
             cuts.add(b);
             if (!c.name.isEmpty() && !nameAt.containsKey(a)) nameAt.put(a, c.name);
@@ -309,14 +360,14 @@ final class AlsImport {
                 if (c.loopOn && L > 0) {
                     double off = ((t0 - c.loopStart - c.startRel) % L + L) % L;
                     for (; off < dur - 1e-6; off += L) {
-                        int s = a + step(off);
+                        int s = a + at(off, g);
                         if (s >= b) break;
                         if (row < 0) ignore(r, (int) n[1]); else hit(cells, row, s, n[2]);
                     }
                 } else {
                     double off = t0 - c.loopStart;
                     if (off >= dur - 1e-6) continue;
-                    int s = a + step(off);
+                    int s = a + at(off, g);
                     if (s >= b) continue;
                     if (row < 0) ignore(r, (int) n[1]); else hit(cells, row, s, n[2]);
                 }
@@ -377,9 +428,9 @@ final class AlsImport {
      */
     static List<int[]> optimize(int[][] cells, int total, java.util.TreeSet<Integer> cuts, boolean simplify) {
         if (total <= 0) return null;
-        for (int c : cuts) if (c % 4 != 0) return null;
+        for (int c : cuts) if (c % F != 0) return null;
         java.util.TreeSet<Integer> bs = new java.util.TreeSet<>();
-        for (int c : cuts) for (int x = c; x <= total; x += 16) bs.add(x);
+        for (int c : cuts) for (int x = c; x <= total; x += 4 * F) bs.add(x);
         bs.add(total);
         int nb = bs.size();
         if (nb > 3000) return null;
@@ -390,13 +441,14 @@ final class AlsImport {
         Map<String, Integer> ids = new HashMap<>();
         List<int[]> rep = new ArrayList<>(); // id → {début, longueur} d'un exemple
         List<int[]>[] in = new List[nb];
-        int maxLen = Pattern.MAX_STEPS;
+        int maxLen = Pattern.MAX_STEPS / 4 * F; // 16 temps ; moins selon la grille du bloc (≤ 64 pas)
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < nb; i++) {
             in[i] = new ArrayList<>();
             for (int j = i - 1; j >= 0 && B[i] - B[j] <= maxLen; j--) {
                 int a = B[j], len = B[i] - B[j];
-                if (len % 4 != 0) continue;
+                if (len % F != 0) continue;
+                if (stepsOf(len, beatOf(cells, a, len)) > Pattern.MAX_STEPS) continue; // trop de pas sur sa grille
                 sb.setLength(0);
                 sb.append(len).append(':');
                 for (int[] row : cells) for (int s = a; s < a + len; s++) sb.append((char) ('0' + row[s]));
@@ -426,7 +478,7 @@ final class AlsImport {
                 int[] ri = rep.get(id);
                 for (int c : centers) {
                     int[] rc = rep.get(c);
-                    if (rc[1] != ri[1] || ri[1] < 32) continue; // seulement des tranches d'au moins 2 mesures
+                    if (rc[1] != ri[1] || ri[1] < 8 * F) continue; // seulement des tranches d'au moins 2 mesures
                     int mh = Math.min(hits[c], hits[id]);
                     if (mh < 16) continue;
                     int tol = Math.max(1, Math.round(mh * 0.06f));
@@ -553,7 +605,8 @@ final class AlsImport {
 
     private static String covering(List<AlsProject.Clip> arr, double origin, int s) {
         for (AlsProject.Clip c : arr) {
-            if (step(c.start - origin) <= s && s < step(c.end - origin) && !c.name.isEmpty()) return c.name;
+            int g = clipBeat(c);
+            if (at(c.start - origin, g) <= s && s < at(c.end - origin, g) && !c.name.isEmpty()) return c.name;
         }
         return null;
     }
@@ -590,12 +643,15 @@ final class AlsImport {
     static List<int[]> split(int[][] cells, int a, int b, boolean empty) {
         List<int[]> out = new ArrayList<>();
         int len = b - a;
+        int g = beatOf(cells, a, len);
+        // le plus long bloc possible : 64 pas sur la grille de la partie, en mesures entières
+        int maxU = Math.max(4 * F, Pattern.MAX_STEPS / (4 * g) * 4 * F);
         int period = -1;
         if (empty) {
-            period = 64;
+            period = Math.min(maxU, 16 * F);
         } else {
-            for (int P : new int[]{16, 32, 48, 64}) {
-                if (P >= len) break;
+            for (int P : new int[]{4 * F, 8 * F, 12 * F, 16 * F}) {
+                if (P >= len || P > maxU) break;
                 boolean ok = true;
                 for (int s = a + P; s + P <= b && ok; s += P) ok = same(cells, a, s, P);
                 int rest = (b - a) % P;
@@ -605,8 +661,8 @@ final class AlsImport {
         }
         int rep = 1;
         if (period < 0) {
-            if (len <= Pattern.MAX_STEPS) { out.add(new int[]{a, len, 0}); return out; }
-            period = Pattern.MAX_STEPS;
+            if (stepsOf(len, g) <= Pattern.MAX_STEPS) { out.add(new int[]{a, len, 0}); return out; }
+            period = maxU;
             rep = 0;
         }
         for (int s = a; s < b; s += period) out.add(new int[]{s, Math.min(period, b - s), rep});
@@ -616,21 +672,27 @@ final class AlsImport {
     /** Ajoute (ou retrouve) la séquence [s, s+len) ; renvoie son indice, -1 si limite atteinte. */
     private static int add(Result r, Map<String, Integer> seen, int[][] cells, int s, int len,
                            String name, int bpm, boolean song) {
-        if (len > Pattern.MAX_STEPS) { len = Pattern.MAX_STEPS; r.truncated = true; }
-        StringBuilder key = new StringBuilder().append(len).append(':');
-        for (int[] row : cells) for (int i = 0; i < len; i++) key.append((char) ('0' + row[s + i]));
+        int g = beatOf(cells, s, len), u = F / g;
+        int steps = stepsOf(len, g);
+        if (steps > Pattern.MAX_STEPS) { steps = Pattern.MAX_STEPS; r.truncated = true; }
+        StringBuilder key = new StringBuilder().append(steps).append('/').append(g).append(':');
+        for (int[] row : cells) for (int i = 0; i < steps; i++) key.append((char) ('0' + cell(row, s + i * u)));
         Integer idx = seen.get(key.toString());
         if (idx != null) return idx;
         if (r.sequences.size() >= Song.MAX_SEQ) { r.dropped++; return -1; }
         Pattern p = new Pattern();
-        p.length = len;
+        p.length = steps;
+        p.beat = g;
         p.bpm = Kit.clamp(bpm, Sequencer.MIN_BPM, Sequencer.MAX_BPM);
-        for (int row = 0; row < Kit.SIZE; row++) System.arraycopy(cells[row], s, p.cells[row], 0, len);
+        for (int row = 0; row < Kit.SIZE; row++)
+            for (int i = 0; i < steps; i++) p.cells[row][i] = cell(cells[row], s + i * u);
         p.name = unique(r, name);
         r.sequences.add(p);
         seen.put(key.toString(), r.sequences.size() - 1);
         return r.sequences.size() - 1;
     }
+
+    private static int cell(int[] row, int i) { return i < row.length ? row[i] : 0; }
 
     private static String unique(Result r, String name) {
         String n = name;

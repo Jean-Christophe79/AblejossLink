@@ -14,6 +14,8 @@ final class Os {
     static final String THIS = MAC ? "ce Mac" : WIN ? "ce PC" : "cet ordinateur";
     /** « le Mac », « le PC », « l'ordinateur ». */
     static final String THE = MAC ? "le Mac" : WIN ? "le PC" : "l'ordinateur";
+    /** « du Mac », « du PC », « de l'ordinateur ». */
+    static final String OF_THE = MAC ? "du Mac" : WIN ? "du PC" : "de l'ordinateur";
     /** « Ouvrir dans le Finder », etc. */
     static final String OPEN = MAC ? "Ouvrir dans le Finder" : WIN ? "Ouvrir dans l'Explorateur" : "Ouvrir le dossier";
 
@@ -40,6 +42,22 @@ final class Os {
     }
 
     /** Un programme trouvé dans le PATH (null sinon). */
+    /** Choix d'un dossier : sélecteur natif sur Mac, sinon celui de Java. */
+    static java.io.File chooseDir(java.awt.Frame parent, String title, java.io.File start) {
+        if (!MAC) {
+            javax.swing.JFileChooser fc = new javax.swing.JFileChooser(start);
+            fc.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
+            fc.setDialogTitle(title);
+            return fc.showOpenDialog(parent) == javax.swing.JFileChooser.APPROVE_OPTION ? fc.getSelectedFile() : null;
+        }
+        System.setProperty("apple.awt.fileDialogForDirectories", "true");
+        java.awt.FileDialog fd = new java.awt.FileDialog(parent, title, java.awt.FileDialog.LOAD);
+        if (start != null) fd.setDirectory(start.getAbsolutePath());
+        fd.setVisible(true);
+        System.setProperty("apple.awt.fileDialogForDirectories", "false");
+        return fd.getFile() == null ? null : new java.io.File(fd.getDirectory(), fd.getFile());
+    }
+
     static String which(String name) {
         String path = System.getenv("PATH");
         if (path == null) return null;

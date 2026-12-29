@@ -372,4 +372,49 @@ final class PrepAssign {
         }
         return out;
     }
+
+    /**
+     * Pour la MPC (pas de boîte à rythme) : chaque pad d'Ableton joué a sa propre ligne et son propre sample.
+     * Les pads déjà seuls sur leur ligne la gardent ; ceux qui la partageaient prennent une ligne libre
+     * (plus de Kit.SIZE pads : les moins joués restent groupés). Les notes ignorées (-1) le restent.
+     * Renvoie le nombre de pads qui ont changé de ligne.
+     */
+    static int onePadPerRow(PrepProject pp) {
+        Map<Integer, Integer> use = pp.usage();
+        Map<Integer, AlsProject.Pad> pads = pp.pads();
+        List<Integer> notes = new ArrayList<>();
+        for (Map.Entry<Integer, Integer> e : use.entrySet()) {
+            int n = e.getKey();
+            if (n >= 0 && n < 128 && e.getValue() > 0 && pp.map[n] != -1) notes.add(n);
+        }
+        notes.sort((a, b) -> Integer.compare(use.get(b), use.get(a)));   // les plus joués d'abord
+        boolean[] taken = new boolean[Kit.SIZE];
+        List<Integer> moving = new ArrayList<>();
+        for (int n : notes) {
+            int r = pp.map[n];
+            if (r >= 0 && r < Kit.SIZE && !taken[r]) taken[r] = true;
+            else moving.add(n);
+        }
+        int moved = 0;
+        for (int n : moving) {
+            int r = -1;
+            AlsProject.Pad pad = pads.get(n);
+            int g = AlsImport.guessRow(pad != null ? pad.name : "", n, Kit.defaults());
+            if (g >= 0 && g < Kit.SIZE && !taken[g]) r = g;
+            if (r < 0) for (int k = 0; k < Kit.SIZE; k++) if (!taken[k]) { r = k; break; }
+            if (r < 0) {   // plus de ligne libre : reste groupé (ou, pas encore attribué, la ligne de son nom)
+                if (pp.map[n] < 0 && g >= 0) pp.map[n] = g;
+                continue;
+            }
+            if (pp.map[n] != r) moved++;
+            pp.map[n] = r;
+            taken[r] = true;
+        }
+        for (int n : notes) {   // le sample de chaque pad, joué par la MPC (jamais envoyé en MIDI)
+            AlsProject.Pad pad = pads.get(n);
+            int st = pp.sampleState(pad);
+            if (st == PrepProject.SAMPLE_OK) { pp.useSample[n] = true; pp.midi[n] = 0; }
+        }
+        return moved;
+    }
 }

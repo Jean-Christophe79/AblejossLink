@@ -53,7 +53,6 @@ final class PrepExport {
         Setlist sl = new Setlist();
         sl.name = folder;
         sl.chain = chain;
-        Set<String> usedSounds = new HashSet<>();
         int i = 0, kept = 0;
         // kit standard de la setlist (une ligne = un son) : les morceaux créés s'y rangent
         File kitFile = new File(outRoot, "kit-setlist.json");
@@ -75,7 +74,7 @@ final class PrepExport {
             }
             try {
                 List<String> warn = new ArrayList<>();
-                Song s = build(pp, pp.rowOfNote(), pp.useSample, soundsDir, usedSounds, warn);
+                Song s = build(pp, pp.rowOfNote(), pp.useSample, soundsDir, n -> null, warn);
                 int[] shown = pp.rowOfNote();
                 if (setKit != null) {
                     Map<String, Song> one = new HashMap<>();
@@ -88,6 +87,9 @@ final class PrepExport {
                     for (int n = 0; n < shown.length; n++)
                         if (shown[n] >= 0 && shown[n] < mv.length && mv[shown[n]] >= 0) shown[n] = mv[shown[n]];
                     for (String n : hp.notes) warn.add(n);
+                    Set<String> titles = new HashSet<>();
+                    for (PrepProject x : projects) titles.add(cleanName(x.name));
+                    Sounds.clean(s, titles, soundsDir, n -> null, soundsDir);
                     setKit = hp.set;
                     setKit.save(kitFile);
                     warn.add("rangé selon le kit de la setlist (une ligne = un son)");
@@ -123,18 +125,26 @@ final class PrepExport {
     }
 
     /** Le morceau JossLink d'un projet. */
-    static Song build(PrepProject pp, int[] rowOfNote, boolean[] useSample, File soundsDir, Set<String> usedSounds,
-                      List<String> warn) throws Exception {
+    static Song build(PrepProject pp, int[] rowOfNote, boolean[] useSample, File soundsDir,
+                      java.util.function.Function<String, String> taken, List<String> warn) throws Exception {
         AlsProject p = pp.project;
-        boolean arr = pp.arrangementMode();
-        AlsImport.Result r = arr ? AlsImport.fromArrangement(p, pp.drum, rowOfNote, pp.how)
-                : AlsImport.fromClips(p, pp.drum, rowOfNote);
+        // Arrangement et / ou Session, au choix pour chaque morceau
+        boolean useArr = pp.useArrangement(), useSes = pp.useSession();
+        boolean arr = useArr && !pp.clipsOnly;
+        AlsImport.Result r = null;
+        if (useArr) r = arr ? AlsImport.fromArrangement(p, pp.drum, rowOfNote, pp.how)
+                : AlsImport.fromClips(p, only(pp.drum, true), rowOfNote);
+        if (useSes) {
+            AlsImport.Result ses = AlsImport.fromClips(p, only(pp.drum, false), rowOfNote);
+            r = r == null ? ses : append(r, ses);
+        }
+        if (r == null) r = AlsImport.fromClips(p, pp.drum, rowOfNote);
         if (r.sequences.isEmpty()) throw new IOException("aucune note à importer sur « " + pp.drum.name + " »");
         Song s = new Song();
         s.name = pp.name;
         s.bpm = Kit.clamp(p.tempo, Sequencer.MIN_BPM, Sequencer.MAX_BPM);
         s.kit = Kit.defaults();
-        projectSamples(pp, s.kit, rowOfNote, useSample, soundsDir, usedSounds, warn);
+        projectSamples(pp, s.kit, rowOfNote, useSample, soundsDir, taken, warn);
         padNames(pp, s.kit, rowOfNote);
         s.sequences.addAll(r.sequences);
         s.arrangement.addAll(r.arrangement);
@@ -154,14 +164,50 @@ final class PrepExport {
             for (PrepProject.AudioPart part : parts) {
                 k++;
                 String base = cleanName(pp.name) + (parts.size() > 1 ? " (" + k + ")" : "");
-                String file = base + AUDIO_EXT;
-                for (int n = 2; usedSounds.contains(file); n++) file = base + " " + n + AUDIO_EXT;
-                usedSounds.add(file);
-                convert(part.src, part.from, part.to, new File(soundsDir, file), 1);
+                File made = File.createTempFile("josslink-son", AUDIO_EXT);
+                String file;
+                try {
+                    convert(part.src, part.from, part.to, made, 1);
+                    file = Sounds.place(made, base, AUDIO_EXT, soundsDir, taken);
+                } finally {
+                    made.delete();
+                }
                 s.clips.add(new Song.AudioClip(file, part.step));
             }
         }
         return s;
+    }
+
+    /** La piste avec seulement ses clips d'arrangement (arr) ou seulement ceux de Session. */
+    static AlsProject.Track only(AlsProject.Track t, boolean arr) {
+        AlsProject.Track o = new AlsProject.Track();
+        o.name = t.name;
+        o.index = t.index;
+        o.drum = t.drum;
+        o.audio = t.audio;
+        o.pads.addAll(t.pads);
+        if (arr) o.arrangement.addAll(t.arrangement);
+        else o.session.addAll(t.session);
+        return o;
+    }
+
+    /** Les séquences de Session après celles de l'arrangement (leurs enchaînements suivent). */
+    static AlsImport.Result append(AlsImport.Result a, AlsImport.Result b) {
+        int off = a.sequences.size();
+        for (Pattern q : b.sequences) {
+            if (a.sequences.size() >= Song.MAX_SEQ) { a.dropped++; continue; }
+            if (q.follow >= 0) q.follow += off;
+            if (q.follow >= Song.MAX_SEQ) { q.follow = Pattern.FOLLOW_STOP; q.repeat = 0; }
+            a.sequences.add(q);
+        }
+        a.dropped += b.dropped;
+        a.truncated |= b.truncated;
+        a.changed += b.changed;
+        a.follows += b.follows;
+        a.followRandom += b.followRandom;
+        a.followApprox += b.followApprox;
+        for (java.util.Map.Entry<Integer, Integer> e : b.ignored.entrySet()) a.ignored.merge(e.getKey(), e.getValue(), Integer::sum);
+        return a;
     }
 
     // ------------------------------------------------------------------ noms des instruments
@@ -233,7 +279,7 @@ final class PrepExport {
      * et l'instrument prend le nom du pad dans Ableton. Plusieurs notes cochées sur un même instrument : la plus jouée.
      */
     static void projectSamples(PrepProject pp, Kit kit, int[] rowOfNote, boolean[] useSample, File soundsDir,
-                               Set<String> usedSounds, List<String> warn) throws Exception {
+                               java.util.function.Function<String, String> taken, List<String> warn) throws Exception {
         java.util.Map<Integer, Integer> usage = pp.usage();
         java.util.Map<Integer, AlsProject.Pad> pads = pp.pads();
         for (int row = 0; row < Kit.SIZE; row++) {
@@ -263,23 +309,23 @@ final class PrepExport {
                 warn.add(kit.names[row] + " : plusieurs pads cochés vont sur cet instrument, « " + pad.name
                         + " » (le plus joué) est utilisé.");
             }
-            String base = cleanName(pp.name + " - " + pad.name);
-            String file = base + AUDIO_EXT;
-            for (int k = 2; usedSounds.contains(file); k++) file = base + " " + k + AUDIO_EXT;
-            usedSounds.add(file);
+            // le nom du sample, sans celui du morceau : le même son sert à tous les morceaux (Sounds)
+            String base = cleanName(pad.name), file;
+            if (base.isEmpty()) base = cleanName(PrepAssign.sampleName(pad));
             double from = 0, to = Double.MAX_VALUE;
             if (pad.sampleRate > 0 && pad.sampleStart >= 0 && pad.sampleEnd > pad.sampleStart) {
                 from = pad.sampleStart / pad.sampleRate;
                 to = (pad.sampleEnd + 1) / pad.sampleRate;
             }
-            File dst = new File(soundsDir, file);
+            File dst = File.createTempFile("josslink-son", AUDIO_EXT);
             try {
                 convert(src, from, to, dst, pad.sampleVolume);
+                file = Sounds.place(dst, base, AUDIO_EXT, soundsDir, taken);
             } catch (Exception e) {
-                dst.delete();
-                usedSounds.remove(file);
                 warn.add("« " + pad.name + " » : sample illisible (" + e.getMessage() + "), instrument JossLink gardé.");
                 continue;
+            } finally {
+                dst.delete();
             }
             kit.samples[row] = file;
             kit.sampleMidi[row] = PrepAssign.midi(pp, best); // la boîte à rythme si elle est branchée, sinon le sample

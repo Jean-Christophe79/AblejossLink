@@ -27,6 +27,19 @@ final class PrepProject {
     AlsProject.Track drum;
     AlsProject.Track audio; // null = pas de piste audio
     int how = AlsImport.EXACT;
+    /** Séquences seulement : un clip = une séquence, même s'il y a un arrangement (pas de morceau enchaîné). */
+    boolean clipsOnly;
+    /**
+     * Ce qu'on prend du projet Ableton : l'arrangement (le morceau enchaîné, avec la piste audio) et / ou
+     * les clips de Session (des séquences en plus, hors arrangement). Par défaut : l'arrangement s'il y en a un.
+     */
+    boolean withArrangement = true, withSession;
+
+    boolean hasSession() { return drum != null && !drum.session.isEmpty(); }
+    /** L'arrangement est importé. */
+    boolean useArrangement() { return arrangementMode() && withArrangement; }
+    /** Les clips de Session sont importés (toujours s'il n'y a rien d'autre). */
+    boolean useSession() { return hasSession() && (withSession || !useArrangement()); }
     /** Note jouée dans Ableton → instrument JossLink de ce morceau (-1 = ignorée, -2 = pas encore attribuée). */
     final int[] map = new int[128];
     /** Notes dont l'instrument joue le sample du pad d'Ableton, dans ce morceau. */
@@ -109,7 +122,10 @@ final class PrepProject {
         int arr = enabled(drum.arrangement), ses = drum.session.size();
         if (arr > 0) {
             out.add(String.format(Locale.FRENCH, "✓ Arrangement : %d clips sur la piste de la boîte à rythme.", arr));
-            if (ses > 0) out.add(String.format(Locale.FRENCH, "⚠ Il y a aussi %d clip(s) en Session : ignorés (l'arrangement est utilisé).", ses));
+            if (!withArrangement) out.add("ℹ Arrangement non importé (Session seulement).");
+            if (ses > 0) out.add(useSession()
+                    ? String.format(Locale.FRENCH, "✓ Session : %d clip(s) → séquences%s.", ses, useArrangement() ? " en plus, hors arrangement" : "")
+                    : String.format(Locale.FRENCH, "ℹ Il y a aussi %d clip(s) en Session : non importés (coche « Session » pour les ajouter).", ses));
             if (audio == null) {
                 out.add(project.audioTracks.isEmpty() ? "⚠ Aucune piste audio avec des clips : morceau sans piste audio."
                         : "⚠ Pas de piste audio choisie : morceau sans piste audio.");

@@ -27,6 +27,8 @@ public class Song {
     /** Niveau de toute la piste audio, en dB (AUDIO_MIN_DB à AUDIO_MAX_DB). */
     public static final int AUDIO_MIN_DB = -40, AUDIO_MAX_DB = 6;
     public volatile int audioLevel;
+    /** Son du clavier maître pour ce morceau : réglages complets du synthé, avec leur nom (JSON ; vide = son par défaut). */
+    public String keysPatch = "";
     /** Instruments du morceau (noms, notes, samples…), enregistrés avec lui. Nouveau morceau : kit d'origine. */
     public Kit kit = Kit.defaults();
 
@@ -65,10 +67,10 @@ public class Song {
         return (i + 1) + "." + sequences.get(i).name;
     }
 
-    /** Longueur (en pas) de l'élément n° entry de l'arrangement, 0 si invalide. */
+    /** Longueur (en doubles croches, quelle que soit la grille) de l'élément n° entry de l'arrangement, 0 si invalide. */
     public int entryLength(int entry) {
         int si = arrangement.get(entry);
-        return si >= 0 && si < sequences.size() ? sequences.get(si).length : 0;
+        return si >= 0 && si < sequences.size() ? sequences.get(si).span() : 0;
     }
 
     /** Séquence qui suit la n° i en mode session (après ses répétitions), -1 = arrêt ou boucle sans fin. */
@@ -150,6 +152,7 @@ public class Song {
         for (int v : arrangement) arr.put(v);
         o.put("arrangement", arr);
         if (audioLevel != 0) o.put("audioLevel", audioLevel);
+        if (keysPatch != null && !keysPatch.isEmpty()) o.put("keysPatch", new JSONObject(keysPatch));
         if (!clips.isEmpty()) {
             JSONArray au = new JSONArray();
             for (AudioClip c : clips) {
@@ -194,6 +197,8 @@ public class Song {
             }
         }
         s.audioLevel = Kit.clamp(o.optInt("audioLevel", 0), AUDIO_MIN_DB, AUDIO_MAX_DB);
+        JSONObject kp = o.optJSONObject("keysPatch");
+        s.keysPatch = kp != null ? kp.toString() : "";
         JSONArray au = o.optJSONArray("audio");
         if (au != null) {
             for (int i = 0; i < au.length(); i++) {

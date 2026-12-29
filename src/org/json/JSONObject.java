@@ -38,6 +38,12 @@ public class JSONObject {
         try { return v instanceof String ? (int) Double.parseDouble((String) v) : def; } catch (NumberFormatException e) { return def; }
     }
 
+    public long optLong(String k, long def) {
+        Object v = map.get(k);
+        if (v instanceof Number) return ((Number) v).longValue();
+        try { return v instanceof String ? Long.parseLong((String) v) : def; } catch (NumberFormatException e) { return def; }
+    }
+
     public boolean optBoolean(String k) { return optBoolean(k, false); }
     public boolean optBoolean(String k, boolean def) {
         Object v = map.get(k);

@@ -362,7 +362,7 @@ final class PrepDevice {
             }
         }, lines -> {
             StringBuilder b = new StringBuilder("« " + Setlist.title(w.rel) + " » : différences (appareil ↔ " + Os.THE + ")\n");
-            b.append(w.devTime > w.locTime ? "La version de l'appareil est la plus récente" : "La version de " + Os.THE
+            b.append(w.devTime > w.locTime ? "La version de l'appareil est la plus récente" : "La version " + Os.OF_THE
                     + " est la plus récente").append(" (appareil ").append(date(w.devTime)).append(", ")
                     .append(Os.THE).append(' ').append(date(w.locTime)).append(").\n\n");
             if (lines.isEmpty()) b.append("Même contenu (seule la mise en forme du fichier diffère).\n");
@@ -378,11 +378,16 @@ final class PrepDevice {
         switch (w.state) {
             case SAME: return t + "identique sur l'appareil et sur " + Os.THE + ".";
             case DEV_ONLY: return t + "seulement sur l'appareil" + (w.inDevSl ? "" : " (et pas dans sa setlist)")
-                    + ".\n« Récupérer » le copie sur " + Os.THE + " (avec ses sons) et l'ajoute à la setlist de " + Os.THE + ".";
+                    + ".\n« Récupérer » le copie sur " + Os.THE + " (avec ses sons) et l'ajoute à la setlist " + Os.OF_THE + ".";
             case MAC_ONLY: return t + "seulement sur " + Os.THE + ".\n« Ajouter à l'appareil » l'envoie avec ses sons "
                     + "et l'ajoute à la setlist de l'appareil, à sa place.";
             default: return t + "dans une setlist mais son fichier est introuvable, ni sur l'appareil ni sur " + Os.THE + ".";
         }
+    }
+
+    /** « 1/16 » (binaire), « 1/8 T » (triolets de croches)… */
+    private static String grid(int beat) {
+        return beat == 3 ? "1/8 T" : beat == 6 ? "1/16 T" : beat == 12 ? "1/48" : "1/16";
     }
 
     /** Différences lisibles entre deux versions d'un morceau (a = appareil, b = ordinateur). */
@@ -396,6 +401,7 @@ final class PrepDevice {
             Pattern p = a.sequences.get(i), q = b.sequences.get(i);
             if (!p.name.equals(q.name)) out.add("séquence " + (i + 1) + " renommée : « " + p.name + " » ↔ « " + q.name + " »");
             if (p.length != q.length) out.add("séquence « " + p.name + " » : " + p.length + " ↔ " + q.length + " pas");
+            if (p.beat != q.beat) out.add("séquence « " + p.name + " » : grille " + grid(p.beat) + " ↔ " + grid(q.beat));
             boolean nd = false, ld = false;
             for (int r = 0; r < Kit.SIZE; r++) {
                 if (p.levels[r] != q.levels[r]) ld = true;
@@ -412,13 +418,16 @@ final class PrepDevice {
         if (a.clips.size() != b.clips.size()) out.add("piste audio : " + a.clips.size() + " ↔ " + b.clips.size() + " son(s)");
         if (a.audioLevel != b.audioLevel) out.add("volume de la piste audio : " + a.audioLevel + " ↔ " + b.audioLevel + " dB");
         if (a.kit != null && b.kit != null) {
+            if (!a.kit.name.equals(b.kit.name)) out.add("boîte à rythme : " + a.kit.name + " ↔ " + b.kit.name);
             if (a.kit.channel != b.kit.channel) out.add("canal MIDI : " + a.kit.channel + " ↔ " + b.kit.channel);
             for (int r = 0; r < Kit.SIZE; r++) {
                 List<String> d = new ArrayList<>();
                 if (!a.kit.names[r].equals(b.kit.names[r])) d.add("nom « " + a.kit.names[r] + " » ↔ « " + b.kit.names[r] + " »");
-                if (a.kit.notes[r] != b.kit.notes[r]) d.add("note " + a.kit.notes[r] + " ↔ " + b.kit.notes[r]);
+                if (a.kit.notes[r] != b.kit.notes[r])
+                    d.add("note " + JossWin.noteLabel(a.kit, a.kit.notes[r]) + " ↔ " + JossWin.noteLabel(b.kit, b.kit.notes[r]));
                 String sa = a.kit.hasSample(r) ? a.kit.samples[r] : "—", sb = b.kit.hasSample(r) ? b.kit.samples[r] : "—";
-                if (!sa.equals(sb)) d.add("sample « " + sa + " » ↔ « " + sb + " »");
+                if (!sa.equals(sb)) d.add("sample « " + (a.kit.hasSample(r) ? JossWin.sampleLabel(sa, a.kit.names[r]) : sa)
+                        + " » ↔ « " + (b.kit.hasSample(r) ? JossWin.sampleLabel(sb, b.kit.names[r]) : sb) + " »");
                 if (a.kit.hasSample(r) && b.kit.hasSample(r) && a.kit.sampleMidi[r] != b.kit.sampleMidi[r])
                     d.add("joué par " + (a.kit.sampleMidi[r] ? "la boîte à rythme" : "le sample") + " ↔ "
                             + (b.kit.sampleMidi[r] ? "la boîte à rythme" : "le sample"));
@@ -506,6 +515,7 @@ final class PrepDevice {
                     String h = dm.get(n);
                     if (h == null || (f.isFile() && h.equals(PrepHarmony.md5(f)))) continue;
                     if (f.isFile()) copy(f, new File(macBackup, "Sons/" + n));
+                    Sounds.makeRoom(loc, n, h, w.rel, macBackup);
                     PrepSend.pull(adb, dev.serial, root + "/Sons/" + n, f);
                     sounds++;
                 }
@@ -539,6 +549,10 @@ final class PrepDevice {
                 }
                 Song s = Song.fromJson(new org.json.JSONObject(new String(Files.readAllBytes(lf.toPath()),
                         StandardCharsets.UTF_8)));
+                if (Sounds.beforePush(s, new File(loc, "Sons"), ns -> PrepSend.md5s(adb, dev.serial, root + "/Sons", ns))) {
+                    copy(lf, new File(macBackup, "Morceaux/" + w.rel + ".json"));
+                    Files.write(lf.toPath(), s.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
+                }
                 Set<String> need = soundsOf(s);
                 if (devSounds == null) devSounds = new HashMap<>();
                 devSounds.putAll(PrepSend.md5s(adb, dev.serial, root + "/Sons", need));
@@ -675,16 +689,14 @@ final class PrepDevice {
             if (bare(Setlist.title(r)).equalsIgnoreCase(want)) { ns.rel = r; break; }
         ns.exists = !PrepSend.md5s(adb, dev.serial, root + "/Morceaux", java.util.Collections.singleton(ns.rel + ".json")).isEmpty();
         Song previous = devSongs.remove(ns.rel); // remplacement : la nouvelle version ne se cale pas sur l'ancienne
-        // empreintes des sons de l'appareil (noms existants : pas réutilisés pour les nouveaux sons)
+        // empreintes des sons de l'appareil (un nom déjà pris n'est repris que pour le même son)
         progress("Empreintes des sons de l'appareil…");
         Set<String> devNames = new TreeSet<>(PrepSend.listNames(adb, dev.serial, root + "/Sons", ""));
-        final Map<String, String> devHash = PrepSend.md5s(adb, dev.serial, root + "/Sons", devSamples);
+        final Map<String, String> devHash = PrepSend.md5s(adb, dev.serial, root + "/Sons", devNames);
         // conversion
         progress("Conversion de « " + ns.pp.name + " »…");
         ns.sounds = Files.createTempDirectory("ablejoss-sons").toFile();
-        Set<String> used = new java.util.HashSet<>(devNames);
-        if (previous != null) used.removeAll(soundsOf(previous)); // remplacement : ses sons gardent leur nom
-        Song s = PrepExport.build(ns.pp, ns.pp.rowOfNote(), ns.pp.useSample, ns.sounds, used, ns.warn);
+        Song s = PrepExport.build(ns.pp, ns.pp.rowOfNote(), ns.pp.useSample, ns.sounds, devHash::get, ns.warn);
         s.name = PrepExport.cleanName(ns.pp.name);
         final File snd = ns.sounds;
         java.util.function.Function<String, String> hash = n -> {
@@ -714,6 +726,9 @@ final class PrepDevice {
             }
             for (String n : pl.notes) if (n.startsWith(Setlist.title(ns.rel) + " :")) ns.notes.add(n);
             PrepHarmony.apply(s, mv, pl.set.kit);
+            Set<String> titles = new java.util.HashSet<>();
+            for (String r : devSongs.keySet()) titles.add(Setlist.title(r));
+            Sounds.clean(s, titles, ns.sounds, devHash::get, ns.sounds, local == null ? null : new File(local, "Sons"));
             int[] rowOfNote = ns.pp.rowOfNote().clone();
             for (int n = 0; n < rowOfNote.length; n++)
                 if (rowOfNote[n] >= 0 && rowOfNote[n] < mv.length && mv[rowOfNote[n]] >= 0) rowOfNote[n] = mv[rowOfNote[n]];
@@ -827,7 +842,11 @@ final class PrepDevice {
                 mf.getParentFile().mkdirs();
                 Files.write(mf.toPath(), json);
                 File[] fs = ns.sounds.listFiles();
-                if (fs != null) for (File f : fs) copy(f, new File(loc, "Sons/" + f.getName()));
+                if (fs != null) for (File f : fs) {
+                    Sounds.makeRoom(loc, f.getName(), PrepHarmony.md5(f), ns.rel, new File(backupBase, "Sauvegardes "
+                            + (Os.MAC ? "Mac" : "ordinateur") + "/" + stamp));
+                    copy(f, new File(loc, "Sons/" + f.getName()));
+                }
                 File lsf = new File(loc, "Setlists/" + sl + ".json");
                 lsf.getParentFile().mkdirs();
                 Files.write(lsf.toPath(), ds.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
@@ -846,12 +865,12 @@ final class PrepDevice {
 
     // ------------------------------------------------------------------ outils
 
-    private static void copy(File from, File to) throws Exception {
+    static void copy(File from, File to) throws Exception {
         to.getParentFile().mkdirs();
         Files.copy(from.toPath(), to.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private static void deleteTree(File f) {
+    static void deleteTree(File f) {
         if (f == null) return;
         File[] fs = f.listFiles();
         if (fs != null) for (File x : fs) deleteTree(x);

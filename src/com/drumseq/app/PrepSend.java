@@ -11,7 +11,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * Envoi du dossier préparé vers le téléphone / la tablette, par câble USB (outil adb d'Android).
+ * Envoi du dossier préparé vers le téléphone / la tablette, par câble USB (outil adb d'Android),
+ * ou vers une MPC Live qui fait tourner JossLink, par le réseau (SSH, clé ~/.ssh/mpcseq_ed25519).
+ * Les deux appareils s'utilisent de la même façon : un appareil MPC a un « serial » qui commence par
+ * « ssh: », et les mêmes fonctions (pull, push, md5s…) passent alors par ssh au lieu d'adb.
  * Il faut le « débogage USB » activé sur l'appareil. Rien n'est effacé sur l'appareil, et un morceau déjà
  * présent n'est remplacé que si on le demande (il a pu être retouché dans JossLink).
  */
@@ -26,6 +29,226 @@ final class PrepSend {
     }
 
     private PrepSend() { }
+
+    // ---------------------------------------------------------------- MPC (SSH)
+
+    /** Dossier JossLink de la MPC (même rangement que sur le téléphone). */
+    static final String MPC_ROOT = "/data/mpcseq/JossLink";
+    static final String SSH = "ssh:";
+
+    static boolean isMpc(String serial) { return serial != null && serial.startsWith(SSH); }
+
+    /** Clé SSH de la MPC (ABLEJOSS_MPC_KEY pour une autre). */
+    static File mpcKey() {
+        String k = System.getenv("ABLEJOSS_MPC_KEY");
+        return k != null ? new File(k) : new File(System.getProperty("user.home"), ".ssh/mpcseq_ed25519");
+    }
+
+    /** Adresses où chercher la MPC : ABLEJOSS_MPC (ex. 192.168.1.20), la dernière trouvée, puis son nom réseau. */
+    static List<String> mpcHosts() {
+        List<String> out = new ArrayList<>();
+        String env = System.getenv("ABLEJOSS_MPC");
+        if (env != null && !env.isEmpty()) out.add(env);
+        String last = java.util.prefs.Preferences.userNodeForPackage(PrepSend.class).get("mpcHost", null);
+        if (last != null && !out.contains(last)) out.add(last);
+        for (String h : new String[]{"mpc-live", "mpc-live.local"}) if (!out.contains(h)) out.add(h);
+        return out;
+    }
+
+    /** La MPC si elle répond sur le réseau (liste vide sinon, ou sans clé SSH ni ssh). */
+    static List<Device> mpcDevices() {
+        List<Device> out = new ArrayList<>();
+        String ssh = sshTool();
+        if (ssh == null || !mpcKey().isFile()) return out;
+        for (String h : mpcHosts()) {
+            try {
+                String r = sshRun(ssh, "root@" + h, 8, "[ -d /data/mpcseq ] && echo jossmpc", null, null);
+                if (!r.contains("jossmpc")) continue;
+                Device d = new Device();
+                d.serial = SSH + "root@" + h;
+                d.state = "device";
+                d.label = "MPC Live (" + h + ")";
+                out.add(d);
+                java.util.prefs.Preferences.userNodeForPackage(PrepSend.class).put("mpcHost", h);
+                break;
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Ce qu'il manque pour trouver un appareil (à ajouter au message « aucun appareil »). */
+    static String noDeviceHint(String adb) {
+        StringBuilder b = new StringBuilder("\n\nMPC Live : allume-la sur JossLink, sur le même réseau que " + Os.THIS
+                + " (cherchée sous le nom « mpc-live », ou l'adresse de ABLEJOSS_MPC).");
+        if (!mpcKey().isFile()) b.append("\nClé SSH de la MPC absente : ").append(mpcKey().getAbsolutePath()).append('.');
+        if (adb == null) b.append("\n\nTéléphone : l'outil « adb » d'Android est introuvable sur ").append(Os.THIS)
+                .append(".\n").append(Os.adbHelp());
+        return b.toString();
+    }
+
+    /** Les DrumSets créés sur la MPC, un .zip chacun (app_dset.cpp dans MPCSeq). */
+    static final String MPC_DRUMSETS = "/data/mpcseq/DrumSets";
+
+    /** Ce que la sauvegarde d'une MPC emporte : tout le travail fait dessus, pas le programme ni ses journaux. */
+    static final String MPC_WORK = "Projets Groupes Clips Setlists Samples DrumSets JossLink punks reglages.cfg midi.cfg master.cfg "
+            + "projet-courant.txt setlist-courante.txt";
+
+    /**
+     * Sauvegarde du travail de la MPC dans « dest » : les projets (Drums, Percus, Basse, Synthé), clips, setlists,
+     * samples, morceaux JossLink et réglages. Rien n'est modifié sur la MPC.
+     */
+    static void backupMpc(String serial, File dest) throws Exception {
+        String ssh = sshTool();
+        if (ssh == null) throw new Exception("l'outil « ssh » est introuvable sur " + Os.THIS);
+        File tar = File.createTempFile("mpc", ".tar");
+        try {
+            sshRun(ssh, serial.substring(SSH.length()), 3600, "cd /data/mpcseq && tar cf - $(ls -d " + MPC_WORK
+                    + " 2>/dev/null)", null, tar);
+            dest.mkdirs();
+            Process p = new ProcessBuilder("tar", "xf", tar.getAbsolutePath(), "-C", dest.getAbsolutePath())
+                    .redirectErrorStream(true).start();
+            if (!p.waitFor(600, TimeUnit.SECONDS) || p.exitValue() != 0) throw new Exception("copie de la sauvegarde impossible");
+        } finally {
+            tar.delete();
+        }
+    }
+
+    /** Message d'avant la sauvegarde : ce qui sera copié de cet appareil. */
+    static String backupWhat(Device d) {
+        return isMpc(d.serial)
+                ? "Sauvegarder tout le travail de « " + d.label + " » (projets avec Drums, Percus, Basse et Synthé, "
+                  + "clips, setlists, samples, morceaux JossLink, réglages)"
+                : "Sauvegarder tout JossLink de « " + d.label + " » (morceaux, sons, setlists, kits, patterns)";
+    }
+
+    /** Tous les appareils prêts ou non : ceux d'adb (si adb est là), puis la MPC. */
+    static List<Device> allDevices(String adb) throws Exception {
+        List<Device> out = new ArrayList<>();
+        if (adb != null) out.addAll(devices(adb));
+        out.addAll(mpcDevices());
+        return out;
+    }
+
+    static String sshTool() {
+        String own = System.getenv("ABLEJOSS_SSH");   // un autre programme ssh (et les essais sans MPC)
+        if (own != null && new File(own).canExecute()) return own;
+        if (Os.WIN) {
+            String sr = System.getenv("SystemRoot");
+            File f = new File(sr != null ? sr : "C:\\Windows", "System32\\OpenSSH\\ssh.exe");
+            if (f.isFile()) return f.getAbsolutePath();
+        } else if (new File("/usr/bin/ssh").canExecute()) return "/usr/bin/ssh";
+        return Os.which("ssh");
+    }
+
+    /**
+     * Une commande sur la MPC. in : fichier envoyé sur l'entrée de la commande ; out : fichier qui reçoit
+     * sa sortie (sinon elle est rendue en texte). Une erreur de la commande lève une exception.
+     */
+    private static String sshRun(String ssh, String host, int timeoutSec, String cmd, File in, File out) throws Exception {
+        List<String> c = new ArrayList<>(Arrays.asList(ssh, "-i", mpcKey().getAbsolutePath(),
+                "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5",
+                "-o", "StrictHostKeyChecking=accept-new", host, cmd));
+        ProcessBuilder pb = new ProcessBuilder(c);
+        File err = File.createTempFile("ssh", ".err");
+        try {
+            pb.redirectError(err);
+            if (in != null) pb.redirectInput(in);
+            if (out != null) pb.redirectOutput(out);
+            Process p = pb.start();
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            Thread reader = null;
+            if (out == null) {
+                reader = new Thread(() -> {
+                    try (InputStream is = p.getInputStream()) {
+                        byte[] b = new byte[8192];
+                        int k;
+                        while ((k = is.read(b)) > 0) bo.write(b, 0, k);
+                    } catch (Exception ignored) { }
+                });
+                reader.start();
+            }
+            if (!p.waitFor(timeoutSec, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                throw new Exception("la MPC ne répond pas (réseau ?)");
+            }
+            if (reader != null) reader.join(2000);
+            if (p.exitValue() != 0) {
+                String msg = new String(java.nio.file.Files.readAllBytes(err.toPath()), StandardCharsets.UTF_8).trim();
+                throw new Exception(msg.isEmpty() ? "échec sur la MPC" : msg);
+            }
+            return new String(bo.toByteArray(), StandardCharsets.UTF_8);
+        } finally {
+            err.delete();
+        }
+    }
+
+    /** Une commande sur la MPC « serial » ; in : fichier envoyé sur son entrée (null : aucun). Rend sa sortie. */
+    static String mpc(String serial, int timeoutSec, String cmd, File in) throws Exception {
+        String ssh = sshTool();
+        if (ssh == null) throw new Exception("l'outil « ssh » est introuvable sur " + Os.THIS);
+        return sshRun(ssh, serial.substring(SSH.length()), timeoutSec, cmd, in, null);
+    }
+
+    /** Pareil, la sortie de la commande va dans un fichier. */
+    static void mpcTo(String serial, int timeoutSec, String cmd, File out) throws Exception {
+        String ssh = sshTool();
+        if (ssh == null) throw new Exception("l'outil « ssh » est introuvable sur " + Os.THIS);
+        sshRun(ssh, serial.substring(SSH.length()), timeoutSec, cmd, null, out);
+    }
+
+    /** adb remplacé par ssh pour la MPC : shell, pull (un fichier ou un dossier), push. */
+    private static String runMpc(String host, int timeoutSec, String op, String[] a) throws Exception {
+        String ssh = sshTool();
+        if (ssh == null) throw new Exception("l'outil « ssh » est introuvable sur " + Os.THIS);
+        switch (op) {
+            case "shell":
+                try {
+                    return sshRun(ssh, host, timeoutSec, a[0], null, null);
+                } catch (Exception e) {   // comme adb shell : une commande qui échoue rend sa sortie
+                    if (e.getMessage() != null && e.getMessage().contains("ne répond pas")) throw e;
+                    return "";
+                }
+            case "pull": {
+                File local = new File(a[1]);
+                String isDir = sshRun(ssh, host, 30, "[ -d " + q(a[0]) + " ] && echo dir; true", null, null);
+                if (isDir.trim().equals("dir")) {   // comme adb : le dossier arrive dans « local »
+                    String parent = a[0].substring(0, Math.max(1, a[0].lastIndexOf('/')));
+                    String name = a[0].substring(a[0].lastIndexOf('/') + 1);
+                    File tar = File.createTempFile("mpc", ".tar");
+                    try {
+                        sshRun(ssh, host, timeoutSec, "tar cf - -C " + q(parent) + " " + q(name), null, tar);
+                        local.mkdirs();
+                        Process p = new ProcessBuilder("tar", "xf", tar.getAbsolutePath(), "-C", local.getAbsolutePath())
+                                .redirectErrorStream(true).start();
+                        if (!p.waitFor(timeoutSec, TimeUnit.SECONDS) || p.exitValue() != 0)
+                            throw new Exception("copie du dossier impossible");
+                    } finally {
+                        tar.delete();
+                    }
+                    return "";
+                }
+                if (local.isDirectory()) local = new File(local, a[0].substring(a[0].lastIndexOf('/') + 1));
+                File part = new File(local.getPath() + ".part");
+                try {
+                    sshRun(ssh, host, timeoutSec, "cat " + q(a[0]), null, part);
+                    java.nio.file.Files.move(part.toPath(), local.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    part.delete();
+                }
+                return "";
+            }
+            case "push": {
+                // Écrit à côté puis renomme : JossLink sur la MPC ne lit jamais un fichier à moitié envoyé.
+                String tmp = a[1] + ".ablejoss-tmp";
+                sshRun(ssh, host, timeoutSec, "cat > " + q(tmp) + " && mv -f " + q(tmp) + " " + q(a[1]),
+                        new File(a[0]), null);
+                return "";
+            }
+            default:
+                throw new Exception("opération inconnue pour la MPC : " + op);
+        }
+    }
 
     /** L'outil adb : Android Studio, Homebrew, winget, paquets Linux, ou le PATH. null s'il est introuvable. */
     static String findAdb() {
@@ -88,6 +311,11 @@ final class PrepSend {
      * déjà Morceaux et Setlists (dossier choisi ailleurs dans JossLink). null si aucun n'est trouvé.
      */
     static String findRoot(String adb, String serial) throws Exception {
+        if (isMpc(serial)) {   // MPC : toujours le même dossier, créé au besoin à côté de JossLink
+            shell(adb, serial, 30, "mkdir -p " + q(MPC_ROOT + "/Morceaux") + " " + q(MPC_ROOT + "/Sons") + " "
+                    + q(MPC_ROOT + "/Setlists"));
+            return isJossLinkDir(adb, serial, MPC_ROOT) ? MPC_ROOT : null;
+        }
         if (isJossLinkDir(adb, serial, DEFAULT_ROOT)) return DEFAULT_ROOT;
         String found = shell(adb, serial, 60, "find /sdcard -maxdepth 4 -type d -name Setlists 2>/dev/null");
         for (String line : found.split("\n")) {
@@ -145,7 +373,7 @@ final class PrepSend {
                 && files(new File(out, "Setlists"), ".json").isEmpty())
             throw new Exception("le dossier « " + out.getName() + " » est vide.");
         StringBuilder cmd = new StringBuilder();
-        for (String d : dirs) cmd.append("echo ").append(q("##" + d)).append("; ls -1 ").append(q(d)).append(" 2>/dev/null; ");
+        for (String d : dirs) cmd.append("echo ").append(q("##" + d)).append("; ").append(listCmd(d)).append("; ");
         String cur = null;
         for (String line : shell(adb, serial, 60, cmd.toString()).split("\n")) {
             line = line.replace("\r", "");
@@ -177,7 +405,7 @@ final class PrepSend {
         if (only != null) replace = only;
         String root = p.root;
         List<String[]> jobs = new ArrayList<>(); // {fichier local, chemin distant}
-        List<String> sentText = new ArrayList<>();
+        java.util.Set<String> sent = new java.util.HashSet<>(); // sons des morceaux envoyés
         for (java.util.Map.Entry<String, File> e : p.songFiles.entrySet()) {
             String rel = e.getKey();
             boolean isNew = p.newSongs.contains(rel);
@@ -185,15 +413,15 @@ final class PrepSend {
             if (!isNew && !replace.contains(rel)) continue;
             if (isNew) res.added++;
             else res.replaced++;
+            Song s = Song.fromJson(new org.json.JSONObject(read(e.getValue())));
+            if (Sounds.beforePush(s, new File(p.out, "Sons"), ns -> md5s(adb, serial, root + "/Sons", ns)))
+                java.nio.file.Files.write(e.getValue().toPath(), s.toJson().toString(2).getBytes(StandardCharsets.UTF_8));
             jobs.add(new String[]{e.getValue().getAbsolutePath(), root + "/Morceaux/" + rel + ".json"});
-            sentText.add(new String(java.nio.file.Files.readAllBytes(e.getValue().toPath()), StandardCharsets.UTF_8));
+            sent.addAll(PrepDevice.soundsOf(s));
         }
         for (File f : files(new File(p.out, "Sons"), null)) {
             String dst = root + "/Sons/" + f.getName();
-            boolean used = false;
-            String esc = f.getName().replace("\\", "\\\\").replace("\"", "\\\"");
-            for (String t : sentText) if (t.contains(esc)) { used = true; break; }
-            if (used || (only == null && !p.remote.contains(dst))) {
+            if (sent.contains(f.getName()) || (only == null && !p.remote.contains(dst))) {
                 jobs.add(new String[]{f.getAbsolutePath(), dst});
                 res.sounds++;
             }
@@ -389,7 +617,7 @@ final class PrepSend {
     /** Noms des fichiers du dossier « dir » de l'appareil qui finissent par « suffix » (sans le suffixe), triés. */
     static List<String> listNames(String adb, String serial, String dir, String suffix) throws Exception {
         List<String> out = new ArrayList<>();
-        for (String line : shell(adb, serial, 60, "ls -1 " + q(dir) + " 2>/dev/null").split("\n")) {
+        for (String line : shell(adb, serial, 60, listCmd(dir)).split("\n")) {
             line = line.replace("\r", "").trim();
             if (line.endsWith(suffix) && line.length() > suffix.length())
                 out.add(line.substring(0, line.length() - suffix.length()));
@@ -420,6 +648,11 @@ final class PrepSend {
         return out;
     }
 
+    /** Supprime un fichier de l'appareil. */
+    static void delete(String adb, String serial, String remote) throws Exception {
+        shell(adb, serial, 60, "rm -f " + q(remote));
+    }
+
     /** Crée un dossier sur l'appareil (et ses parents). */
     static void mkdirs(String adb, String serial, String dir) throws Exception {
         shell(adb, serial, 60, "mkdir -p " + q(dir));
@@ -431,14 +664,21 @@ final class PrepSend {
         run(adb, 600, "-s", serial, "pull", remote, local.getAbsolutePath());
     }
 
+    /** Noms du dossier, un par ligne. Pas « ls » : celui de la MPC remplace les lettres accentuées par des « ? ». */
+    private static String listCmd(String dir) {
+        return "(cd " + q(dir) + " 2>/dev/null && for f in *; do printf '%s\\n' \"$f\"; done; true)";
+    }
+
     /** Chemin entre apostrophes pour le shell de l'appareil. */
-    private static String q(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
+    static String q(String s) { return "'" + s.replace("'", "'\\''") + "'"; }
 
     private static String shell(String adb, String serial, int timeoutSec, String cmd) throws Exception {
         return run(adb, timeoutSec, "-s", serial, "shell", cmd);
     }
 
     private static String run(String adb, int timeoutSec, String... args) throws Exception {
+        if (args.length >= 3 && args[0].equals("-s") && isMpc(args[1]))
+            return runMpc(args[1].substring(SSH.length()), timeoutSec, args[2], Arrays.copyOfRange(args, 3, args.length));
         List<String> cmd = new ArrayList<>();
         cmd.add(adb);
         cmd.addAll(Arrays.asList(args));

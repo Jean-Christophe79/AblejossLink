@@ -31,6 +31,9 @@ public class Kit {
     /** Instrument samplé : true = joué par la boîte à rythme (MIDI) si une sortie MIDI est branchée. */
     public boolean[] sampleMidi = new boolean[SIZE];
 
+    /** Lignes mélodiques : Basse (canal 2 par défaut) et Synthé (canal 3). */
+    public Line bass = new Line(2), synth = new Line(3);
+
     public boolean hasSample(int i) { return samples[i] != null && !samples[i].isEmpty(); }
 
     public static Kit defaults() {
@@ -46,6 +49,8 @@ public class Kit {
         k.notes = notes.clone();
         k.samples = samples.clone();
         k.sampleMidi = sampleMidi.clone();
+        k.bass = bass.copy();
+        k.synth = synth.copy();
         return k;
     }
 
@@ -66,6 +71,8 @@ public class Kit {
             arr.put(ins);
         }
         o.put("instruments", arr);
+        o.put("bassLine", bass.toJson());
+        o.put("synthLine", synth.toJson());
         return o;
     }
 
@@ -74,6 +81,8 @@ public class Kit {
         k.name = o.optString("name", k.name);
         k.channel = clamp(o.optInt("channel", k.channel), 1, 16);
         k.velocity = clamp(o.optInt("velocity", k.velocity), 1, 127);
+        k.bass = Line.fromJson(o.optJSONObject("bassLine"), 2);
+        k.synth = Line.fromJson(o.optJSONObject("synthLine"), 3);
         JSONArray arr = o.optJSONArray("instruments");
         if (arr != null) {
             for (int i = 0; i < SIZE && i < arr.length(); i++) {
@@ -107,6 +116,8 @@ public class Kit {
         if (a.channel != b.channel) { t.channel = b.channel; n++; }
         if (a.velocity != b.velocity) { t.velocity = b.velocity; n++; }
         if (!a.name.equals(b.name)) { t.name = b.name; n++; }
+        if (!a.bass.same(b.bass)) { t.bass = b.bass.copy(); n++; }
+        if (!a.synth.same(b.synth)) { t.synth = b.synth.copy(); n++; }
         for (int i = 0; i < SIZE; i++) {
             if (!a.names[i].equals(b.names[i])) { t.names[i] = b.names[i]; n++; }
             if (a.notes[i] != b.notes[i]) { t.notes[i] = b.notes[i]; n++; }
