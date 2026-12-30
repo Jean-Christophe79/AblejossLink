@@ -390,6 +390,12 @@ final class PrepExport {
                 dst.getAbsolutePath());
     }
 
+    /** N'importe quel son → WAV 16 bits, par l'outil du système. */
+    static void toPcm(File src, File dst) throws Exception {
+        if (Os.MAC && !Boolean.getBoolean("ablejoss.javaAudio")) exec("afconvert", "-f", "WAVE", "-d", "LEI16", src.getAbsolutePath(), dst.getAbsolutePath());
+        else toWav16(src, dst);
+    }
+
     private static void decodePcm(File src, File dst) throws Exception {
         try (javax.sound.sampled.AudioInputStream in = javax.sound.sampled.AudioSystem.getAudioInputStream(src);
              RandomAccessFile out = new RandomAccessFile(dst, "rw")) {

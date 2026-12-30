@@ -73,7 +73,11 @@ final class PrepProject {
             return;
         }
         drum = null;
-        for (AlsProject.Track t : project.tracks) if (isDrumName(t.name)) { drum = t; break; }
+        // plusieurs batteries : celle qu'on entend, pas une piste coupée dans Ableton
+        if (drums().size() > 1) off.addAll(silent(als));
+        for (AlsProject.Track t : drums()) if (isDrumName(t.name) && !off.contains(t.index)) { drum = t; break; }
+        if (drum == null) for (AlsProject.Track t : drums()) if (!off.contains(t.index)) { drum = t; break; }
+        if (drum == null) for (AlsProject.Track t : project.tracks) if (isDrumName(t.name)) { drum = t; break; }
         if (drum == null) for (AlsProject.Track t : project.tracks) if (t.drum) { drum = t; break; }
         if (drum == null && !project.tracks.isEmpty()) drum = project.tracks.get(0);
         audio = null;
@@ -82,6 +86,46 @@ final class PrepProject {
             for (AlsProject.Track t : project.audioTracks) if (t.index == drum.index + 1) audio = t;
         }
         if (drum == null) error = "Aucune piste MIDI avec des clips dans ce projet.";
+    }
+
+    /** Places des pistes coupées dans Ableton (elles, ou leur groupe) ; lu seulement s'il y a plusieurs batteries. */
+    final java.util.Set<Integer> off = new java.util.HashSet<>();
+
+    /** Les pistes de batterie du projet : un Drum Rack et des clips. */
+    List<AlsProject.Track> drums() {
+        List<AlsProject.Track> l = new ArrayList<>();
+        if (project != null) for (AlsProject.Track t : project.tracks) if (t.drum && t.clipCount() > 0) l.add(t);
+        return l;
+    }
+
+    /** Pistes dont le bouton d'activation est éteint (AlsProject, commun avec Android, ne le lit pas). */
+    private static java.util.Set<Integer> silent(File als) {
+        final List<String> ids = new ArrayList<>(), groups = new ArrayList<>();
+        final List<Boolean> on = new ArrayList<>();
+        try (InputStream in = new java.util.zip.GZIPInputStream(new FileInputStream(als), 65536)) {
+            javax.xml.parsers.SAXParserFactory.newInstance().newSAXParser().parse(in, new org.xml.sax.helpers.DefaultHandler() {
+                final List<String> path = new ArrayList<>();
+
+                @Override public void startElement(String u, String l, String q, org.xml.sax.Attributes a) {
+                    path.add(q);
+                    int d = path.size();
+                    if (d < 4 || !path.get(1).equals("LiveSet") || !path.get(2).equals("Tracks")) return;
+                    int k = ids.size() - 1;
+                    if (d == 4) { ids.add(String.valueOf(a.getValue("Id"))); groups.add("-1"); on.add(true); }
+                    else if (d == 5 && q.equals("TrackGroupId")) groups.set(k, a.getValue("Value"));
+                    else if (d == 8 && q.equals("Manual") && path.get(6).equals("Speaker") && path.get(5).equals("Mixer") && path.get(4).equals("DeviceChain"))
+                        on.set(k, !"false".equals(a.getValue("Value")));
+                }
+
+                @Override public void endElement(String u, String l, String q) { path.remove(path.size() - 1); }
+            });
+        } catch (Exception e) {
+            return java.util.Collections.emptySet();   // pas grave : la première batterie, comme avant
+        }
+        java.util.Set<Integer> out = new java.util.HashSet<>();
+        for (int i = 0; i < ids.size(); i++)
+            for (int t = i, n = 0; t >= 0 && n < 20; t = ids.indexOf(groups.get(t)), n++) if (!on.get(t)) out.add(i);
+        return out;
     }
 
     static boolean isDrumName(String n) {
@@ -119,6 +163,7 @@ final class PrepProject {
         }
         if (!isDrumName(drum.name)) out.add("⚠ Pas de piste nommée « DRUM » : boîte à rythme = « " + drum.name + " ».");
         else out.add("✓ Boîte à rythme : « " + drum.name + " »" + (drum.index == 0 ? "" : " (pas en 1re position)"));
+        if (off.contains(drum.index)) out.add("⚠ La piste « " + drum.name + " » est coupée dans Ableton.");
         int arr = enabled(drum.arrangement), ses = drum.session.size();
         if (arr > 0) {
             out.add(String.format(Locale.FRENCH, "✓ Arrangement : %d clips sur la piste de la boîte à rythme.", arr));

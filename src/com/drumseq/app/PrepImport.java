@@ -33,6 +33,7 @@ import javax.swing.table.DefaultTableCellRenderer;
 /**
  * « Ajouter un morceau depuis Ableton » : le projet est converti, chaque pad d'Ableton reçoit une ligne JossLink
  * calée sur la setlist (même son → même ligne et mêmes réglages, son nouveau → ligne libre), et l'utilisateur
+ * choisit pour chacun : le son de la setlist, ou le sien. Il
  * corrige ce tableau avant de créer le morceau. Ensuite seul le morceau JossLink compte.
  */
 final class PrepImport {
@@ -118,6 +119,11 @@ final class PrepImport {
         /** Pads joués (notes), du plus joué au moins joué. */
         final List<Integer> notes = new ArrayList<>();
         int[] row0, prop, choice;
+        /** Pads joués par le son de la setlist (celui de leur ligne) au lieu du leur. */
+        final boolean[] propTake = new boolean[128], take = new boolean[128];
+        /** Pad dont le sample est celui d'une ligne de la setlist, réglé autrement : la ligne, et l'écart de volume. */
+        final Map<Integer, Integer> twin = new HashMap<>();
+        final Map<Integer, Double> twinDb = new HashMap<>();
         final Map<Integer, String> padName = new HashMap<>(), sample = new HashMap<>(), id = new HashMap<>();
         Map<Integer, Integer> usage;
         String replace; // morceau de la setlist remplacé (« dossier/nom »), sinon null
@@ -170,7 +176,7 @@ final class PrepImport {
     /** Le morceau a été renommé : son origine suit. */
     static void renamed(JossFolder f, String from, String to) {
         java.util.Properties p = sources(f);
-        for (String k : new String[]{"", ".choix", ".protege"}) {
+        for (String k : new String[]{"", ".choix", ".protege", ".piste"}) {
             String v = p.getProperty(from + k);
             if (v == null) continue;
             p.remove(from + k);
@@ -253,7 +259,7 @@ final class PrepImport {
         final File f = als;
         final String c = p.getProperty(rel + ".choix");
         w.work("Lecture de « " + f.getName() + " »…", () -> {
-            return prepare(w, f, rel, c);
+            return prepare(w, f, rel, c, p.getProperty(rel + ".piste"));
         }, imp -> dialog(w, imp));
     }
 
@@ -279,20 +285,36 @@ final class PrepImport {
     }
 
     /** Conversion, puis proposition de ligne pour chaque pad d'après la setlist. */
-    static Imp prepare(JossWin w, File als, String replace) throws Exception { return prepare(w, als, replace, null); }
+    static Imp prepare(JossWin w, File als, String replace) throws Exception { return prepare(w, als, replace, null, null); }
 
-    static Imp prepare(JossWin w, File als, String replace, String choix) throws Exception {
+    /** Une piste du projet : sa place et son nom. */
+    static String trackKey(AlsProject.Track t) { return t.index + " " + t.name; }
+
+    /** track : la piste de batterie voulue (trackKey), null : celle qu'on entend dans Ableton. */
+    static Imp prepare(JossWin w, File als, String replace, String choix, String track) throws Exception {
         Imp m = new Imp();
         m.pp = new PrepProject(als);
         m.pp.analyze();
         if (m.pp.error != null) throw new Exception(m.pp.error);
+        AlsProject.Track named = null, exact = null;
+        if (track != null) for (AlsProject.Track t : m.pp.drums()) {
+            if (trackKey(t).equals(track)) exact = t;
+            else if (named == null && t.name.equals(track.substring(track.indexOf(' ') + 1))) named = t;
+        }
+        if (exact != null || named != null) m.pp.drum = exact != null ? exact : named;
         StringBuilder bad = new StringBuilder();
         for (String l : m.pp.report()) if (l.startsWith("✗")) bad.append(l).append('\n');
         if (bad.length() > 0) throw new Exception("« " + m.pp.name + " » n'est pas convertible :\n" + bad
                 + "\nOuvre-le dans « Créer une setlist depuis un dossier Ableton… » pour choisir ses pistes.");
         Prep core = w.core();
         core.loadProject(m.pp);
+        if (m.pp.drums().size() > 1) Arrays.fill(m.pp.map, -2);   // retenu par touche, peut-être pour une autre batterie du projet
         core.guessNotes(m.pp);
+        // un pad qui a son sample n'est jamais ignoré d'office (« Snare Verb » écartée un jour pour la boîte à rythme) : ligne libre
+        Map<Integer, AlsProject.Pad> rack = m.pp.pads();
+        for (int n : m.pp.usage().keySet())
+            if (n >= 0 && n < 128 && m.pp.map[n] == -1 && m.pp.sampleState(rack.get(n)) == PrepProject.SAMPLE_OK) { m.pp.map[n] = -2; m.pp.useSample[n] = true; }
+        PrepAssign.assign(m.pp, Kit.defaults(), new HashMap<>());
         applyChoices(m.pp, choix);   // les choix faits la dernière fois pour ce morceau
         if (w.mpcPads.isSelected()) {   // pour la MPC : chaque pad d'Ableton avec son propre sample
             int mv = PrepAssign.onePadPerRow(m.pp);
@@ -310,6 +332,7 @@ final class PrepImport {
         m.sounds = Files.createTempDirectory("ablejoss-import").toFile();
         m.row0 = m.pp.rowOfNote();
         m.s0 = PrepExport.build(m.pp, m.row0, m.pp.useSample, m.sounds, w.folder::soundMd5, m.warn);
+        m.warn.removeIf(x -> x.contains("sample protégé de la bibliothèque"));   // déjà dit dans le tableau, pad par pad
         final File snd = m.sounds;
         final JossFolder folder = w.folder;
         m.hash = n -> {
@@ -320,6 +343,9 @@ final class PrepImport {
 
         // ligne proposée pour chaque ligne du morceau converti
         int[] h = PrepHarmony.hits(m.s0);
+        boolean[] need = new boolean[Kit.SIZE];   // aussi les pads joués seulement dans ce qui n'est pas importé (Session, Arrangement)
+        for (int r = 0; r < Kit.SIZE; r++) need[r] = h[r] > 0;
+        for (int n : m.pp.usage().keySet()) if (n >= 0 && n < 128 && m.row0[n] >= 0) need[m.row0[n]] = true;
         int[] target = new int[Kit.SIZE];
         Arrays.fill(target, -1);
         boolean[] taken = new boolean[Kit.SIZE];
@@ -327,21 +353,49 @@ final class PrepImport {
         Integer[] order = new Integer[Kit.SIZE];
         for (int r = 0; r < Kit.SIZE; r++) {
             order[r] = r;
-            if (h[r] > 0) ids[r] = PrepHarmony.identity(m.s0.kit, r, m.hash);
+            if (need[r]) ids[r] = PrepHarmony.identity(m.s0.kit, r, m.hash);
         }
         Arrays.sort(order, (a, b) -> Integer.compare(h[b], h[a]));
         // 1. les sons déjà dans la setlist : la ligne où le plus de morceaux les jouent
         for (int q : order) {
-            if (h[q] == 0) continue;
+            if (!need[q]) continue;
             int[] v = m.ref.votes.get(ids[q]);
             if (v == null) continue;
             int best = -1;
             for (int r = 0; r < Kit.SIZE; r++) if (v[r] > 0 && !taken[r] && (best < 0 || v[r] > v[best])) best = r;
             if (best >= 0) { target[q] = best; taken[best] = true; }
         }
+        // 1 bis. le même enregistrement, avec un autre volume ou coupé un peu autrement : le son de la setlist
+        int[] twin = new int[Kit.SIZE];
+        double[] twinDb = new double[Kit.SIZE];
+        Arrays.fill(twin, -1);
+        Map<Integer, PrepListen.Wave> heard = new HashMap<>();
+        for (int q : order) {
+            if (!need[q] || target[q] >= 0 || !m.s0.kit.hasSample(q)) continue;
+            PrepListen.Wave mine = PrepListen.read(new File(snd, m.s0.kit.samples[q]));
+            for (int r = 0; r < Kit.SIZE && mine != null && twin[q] < 0; r++) {
+                if (!m.ref.used(r) || !m.ref.kit.hasSample(r)) continue;
+                if (!heard.containsKey(r)) heard.put(r, PrepListen.read(new File(folder.sons(), m.ref.kit.samples[r])));
+                double db = PrepListen.sameGain(mine, heard.get(r));
+                if (!Double.isNaN(db)) { twin[q] = r; twinDb[q] = db; }
+            }
+            if (twin[q] >= 0 && !taken[twin[q]]) { target[q] = twin[q]; taken[twin[q]] = true; }
+        }
+        // 1 ter. sample illisible (protégé par Ableton) : le même instrument de la setlist plutôt qu'un son de la banque
+        boolean[] swap = new boolean[Kit.SIZE];
+        Map<Integer, String> lost = new HashMap<>();
+        for (Map.Entry<Integer, AlsProject.Pad> e : m.pp.pads().entrySet()) {
+            int n = e.getKey(), r0 = n >= 0 && n < 128 ? m.row0[n] : -1;
+            if (r0 >= 0 && m.pp.sampleState(e.getValue()) == PrepProject.SAMPLE_PROTECTED && !m.s0.kit.hasSample(r0)) lost.put(r0, e.getValue().name);
+        }
+        for (int q : order) {
+            if (!need[q] || target[q] >= 0 || !lost.containsKey(q)) continue;
+            int r = near(m.ref, lost.get(q), taken);
+            if (r >= 0) { target[q] = r; taken[r] = true; swap[q] = true; }
+        }
         // 2. les sons nouveaux : une ligne que la setlist n'utilise pas (la sienne, celle de son nom, une de réserve)
         for (int q : order) {
-            if (h[q] == 0 || target[q] >= 0) continue;
+            if (!need[q] || target[q] >= 0) continue;
             int r = -1;
             if (!m.ref.used(q) && !taken[q]) r = q;
             if (r < 0) {
@@ -369,7 +423,11 @@ final class PrepImport {
             AlsProject.Pad pad = pads.get(n);
             m.sample.put(n, pad != null && pad.hasSample() && m.pp.useSample[n] ? PrepAssign.sampleName(pad) : "");
             if (m.pp.sampleState(pad) == PrepProject.SAMPLE_PROTECTED) m.prot.add(n);
-            if (r0 >= 0) m.id.put(n, ids[r0]);
+            if (r0 < 0) continue;
+            m.id.put(n, ids[r0]);
+            if (twin[r0] >= 0) { m.twin.put(n, twin[r0]); m.twinDb.put(n, twinDb[r0]); }
+            int r = m.prop[n];
+            m.propTake[n] = m.take[n] = r >= 0 && m.ref.used(r) && (r == twin[r0] || swap[r0] || m.ref.id[r].equals(ids[r0]));
         }
         m.choice = m.prop.clone();
         return m;
@@ -382,10 +440,21 @@ final class PrepImport {
         List<String> out = new ArrayList<>();
         for (int o : m.notes) if (o != n && m.choice[o] == r) { out.add("⚠ même ligne que la note " + o); break; }
         String id = m.id.get(n);
-        if (m.ref.used(r)) {
-            if (id != null && id.equals(m.ref.id[r])) out.add("même son que dans " + m.ref.songs[r] + " morceau(x)");
-            else out.add("⚠ remplace « " + m.ref.kit.names[r] + " » de la setlist dans ce morceau");
-        } else out.add(m.ref.votes.containsKey(id) ? "son de la setlist, ailleurs" : "nouveau son, ligne libre");
+        Integer tw = m.twin.get(n);
+        if (m.ref.used(r) && id != null && id.equals(m.ref.id[r])) out.add("même son que dans " + m.ref.songs[r] + " morceau(x)");
+        else if (m.take[n] && tw != null && tw == r) {
+            long db = Math.round(m.twinDb.get(n));
+            out.add("même sample que la setlist" + (db == 0 ? "" : ", réglé " + Math.abs(db) + " dB plus " + (db > 0 ? "fort" : "bas")
+                    + " dans ce projet : il prend le volume de la setlist"));
+        } else if (m.take[n] && m.prot.contains(n)) out.add("sample protégé par Ableton : joué par « " + m.ref.kit.names[r] + " » de la setlist");
+        else if (m.take[n]) out.add("remplacé par « " + m.ref.kit.names[r] + " » de la setlist");
+        else if (m.ref.used(r)) out.add("⚠ son sample, à la place de « " + m.ref.kit.names[r] + " » de la setlist dans ce morceau");
+        else if (m.ref.votes.containsKey(id)) out.add("son de la setlist, ailleurs");
+        else if (tw != null) out.add("⚠ même sample que « " + m.ref.kit.names[tw] + " » de la setlist, gardé à part");
+        else {
+            int near = near(m, n);
+            out.add((m.prot.contains(n) ? "⚠ protégé par Ableton : un son de la banque jouera à sa place" : "nouveau son") + (near < 0 ? "" : " ; la setlist a « " + m.ref.kit.names[near] + " »"));
+        }
         String pf = AlsImport.family(m.padName.get(n));
         String gm = DrumMaps.sounds("General MIDI").get(n);
         String nf = gm == null ? null : AlsImport.family(gm);
@@ -395,15 +464,63 @@ final class PrepImport {
         return String.join(" · ", out);
     }
 
+    /** Ligne de la setlist qui joue le même instrument (un autre clap, une autre ride…), -1 : aucune. */
+    private static int near(Imp m, int n) {
+        return near(m.ref, m.sample.get(n).isEmpty() ? m.padName.get(n) : m.sample.get(n), new boolean[Kit.SIZE]);
+    }
+
+    private static int near(Ref ref, String name, boolean[] taken) {
+        String f = AlsImport.family(name);
+        if (f != null) for (int r = 0; r < Kit.SIZE; r++) if (ref.used(r) && !taken[r] && f.equals(AlsImport.family(ref.kit.names[r]))) return r;
+        return -1;
+    }
+
     // ------------------------------------------------------------------ fenêtre de choix
 
-    private static void dialog(JossWin w, Imp m) {
-        String[] lines = new String[Kit.SIZE + 1];
-        lines[0] = "— ignorer ce pad";
-        for (int r = 0; r < Kit.SIZE; r++)
-            lines[r + 1] = (r + 1) + ". " + (m.ref.used(r) ? m.ref.kit.names[r] + "  (setlist)" : "libre");
+    /** Ce qu'un pad peut jouer : rien, un son de la setlist, ou son propre sample sur une ligne. */
+    static final class Opt {
+        final int row;
+        final boolean take;
+        final String label;
+
+        Opt(int row, boolean take, String label) { this.row = row; this.take = take; this.label = label; }
+
+        @Override public String toString() { return label; }
+
+        @Override public boolean equals(Object o) { return o instanceof Opt && ((Opt) o).row == row && ((Opt) o).take == take; }
+
+        @Override public int hashCode() { return row * 2 + (take ? 1 : 0); }
+    }
+
+    static Opt opt(Imp m, int n, int r, boolean take) {
+        if (r < 0) return new Opt(-1, false, "— ignorer ce pad");
+        if (take) return new Opt(r, true, "Setlist : " + m.ref.kit.names[r] + "  (ligne " + (r + 1) + ")");
+        String own = !m.sample.get(n).isEmpty() ? m.sample.get(n) : !m.padName.get(n).isEmpty() ? m.padName.get(n) : "note " + n;
+        return new Opt(r, false, (m.prot.contains(n) ? "Son de la banque pour " : "Garder ") + own + "  (ligne " + (r + 1) + (m.ref.used(r) ? ", prise par " + m.ref.kit.names[r] : "") + ")");
+    }
+
+    /** Les choix d'un pad : les sons de la setlist (le même instrument d'abord), puis le sien sur une ligne libre. */
+    static List<Opt> options(Imp m, int n) {
+        List<Opt> l = new ArrayList<>();
+        int first = m.twin.containsKey(n) ? m.twin.get(n) : near(m, n);
+        if (first >= 0) l.add(opt(m, n, first, true));
+        for (int r = 0; r < Kit.SIZE; r++) if (r != first && m.ref.used(r)) l.add(opt(m, n, r, true));
+        boolean[] busy = new boolean[Kit.SIZE];
+        for (int o : m.notes) if (o != n && m.choice[o] >= 0) busy[m.choice[o]] = true;
+        List<Opt> own = new ArrayList<>();
+        for (int r = 0; r < Kit.SIZE; r++) if (!m.ref.used(r) && !busy[r]) own.add(opt(m, n, r, false));
+        if (own.isEmpty()) for (int r = 0; r < Kit.SIZE; r++) if (!busy[r]) own.add(opt(m, n, r, false));
+        for (Opt cur : new Opt[]{opt(m, n, m.prop[n], m.propTake[n]), opt(m, n, m.choice[n], m.take[n])})
+            if (cur.row >= 0 && !l.contains(cur) && !own.contains(cur)) own.add(0, cur);
+        l.addAll(Math.min(1, l.size()), own.subList(0, Math.min(1, own.size())));   // son propre sample, tout de suite sous le premier
+        if (own.size() > 1) l.addAll(own.subList(1, own.size()));
+        l.add(opt(m, n, -1, false));
+        return l;
+    }
+
+    static JTable table(Imp m) {
         AbstractTableModel tm = new AbstractTableModel() {
-            final String[] cols = {"Touche", "Pad d'Ableton", "Sample joué", "Coups", "Ligne JossLink", "Remarque"};
+            final String[] cols = {"Touche", "Pad d'Ableton", "Sample dans Ableton", "Coups", "Son joué (clique pour changer)", "Remarque"};
 
             @Override public int getRowCount() { return m.notes.size(); }
 
@@ -419,57 +536,95 @@ final class PrepImport {
                 switch (c) {
                     case 0: return n + " (" + Kit.noteName(n) + ")";
                     case 1: return m.padName.get(n);
-                    case 2: return !m.sample.get(n).isEmpty() ? m.sample.get(n)
-                            : m.prot.contains(n) ? PROTECTED : "— (boîte à rythme)";
+                    case 2: return m.prot.contains(n) ? PROTECTED : !m.sample.get(n).isEmpty() ? m.sample.get(n) : "— (boîte à rythme)";
                     case 3: return m.usage.get(n);
-                    case 4: return lines[m.choice[n] + 1];
+                    case 4: return opt(m, n, m.choice[n], m.take[n]);
                     default: return remark(m, n);
                 }
             }
 
             @Override
             public void setValueAt(Object v, int i, int c) {
-                int k = Arrays.asList(lines).indexOf(String.valueOf(v));
-                if (k < 0) return;
-                m.choice[m.notes.get(i)] = k - 1;
-                fireTableDataChanged();
+                if (!(v instanceof Opt)) return;
+                m.choice[m.notes.get(i)] = ((Opt) v).row;
+                m.take[m.notes.get(i)] = ((Opt) v).take;
+                fireTableRowsUpdated(0, getRowCount() - 1);
             }
         };
         JTable t = new JTable(tm);
-        t.setRowHeight(24);
-        JComboBox<String> box = new JComboBox<>(lines);
-        box.setMaximumRowCount(20);
-        t.getColumnModel().getColumn(4).setCellEditor(new DefaultCellEditor(box));
-        int[] wd = {80, 150, 170, 50, 210, 380};
+        t.setRowHeight(28);
+        t.getTableHeader().setReorderingAllowed(false);
+        JComboBox<Opt> box = new JComboBox<>();
+        box.setMaximumRowCount(24);
+        t.getColumnModel().getColumn(4).setCellEditor(new DefaultCellEditor(box) {
+            @Override public Component getTableCellEditorComponent(JTable tb, Object v, boolean sel, int r, int c) {
+                box.setModel(new javax.swing.DefaultComboBoxModel<>(options(m, m.notes.get(r)).toArray(new Opt[0])));
+                box.setSelectedItem(v);
+                return box;
+            }
+        });
+        int[] wd = {70, 130, 150, 45, 300, 400};
         for (int i = 0; i < wd.length; i++) t.getColumnModel().getColumn(i).setPreferredWidth(wd[i]);
         t.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
             @Override
             public Component getTableCellRendererComponent(JTable tb, Object v, boolean sel, boolean foc, int r, int c) {
                 super.getTableCellRendererComponent(tb, v, sel, foc, r, c);
                 setToolTipText(String.valueOf(v));
-                if (!sel) setForeground(c == 5 && String.valueOf(v).contains("⚠") ? new Color(0xB26A00)
-                        : c == 4 && m.choice[m.notes.get(r)] != m.prop[m.notes.get(r)] ? new Color(0x1565C0) : tb.getForeground());
+                if (!sel) setForeground(c == 5 && String.valueOf(v).contains("⚠") ? new Color(0xB26A00) : tb.getForeground());
                 return this;
             }
         });
+        JComboBox<Object> shown = new JComboBox<>();   // une liste, et elle en a l'air
+        t.getColumnModel().getColumn(4).setCellRenderer((tb, v, sel, foc, r, c) -> {
+            int n = m.notes.get(r);
+            shown.setModel(new javax.swing.DefaultComboBoxModel<>(new Object[]{v}));
+            shown.setForeground(m.choice[n] != m.prop[n] || m.take[n] != m.propTake[n] ? new Color(0x1565C0) : tb.getForeground());
+            shown.setToolTipText(String.valueOf(v));
+            return shown;
+        });
+        return t;
+    }
+
+    private static void dialog(JossWin w, Imp m) {
+        JTable t = table(m);
         JScrollPane sp = new JScrollPane(t);
-        sp.setPreferredSize(new Dimension(1060, Math.min(420, 60 + 24 * m.notes.size())));
+        sp.setPreferredSize(new Dimension(1060, Math.min(440, 60 + 28 * m.notes.size())));
 
         JPanel p = new JPanel(new BorderLayout(6, 8));
+        final String[] other = new String[1];   // une autre batterie du projet : on recommence avec elle
+        List<AlsProject.Track> drums = m.pp.drums();
+        JPanel mid = new JPanel(new BorderLayout(4, 6));
+        if (drums.size() > 1) {
+            JPanel dr = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            JComboBox<String> db = new JComboBox<>();
+            for (AlsProject.Track d : drums) db.addItem(d.name + (m.pp.off.contains(d.index) ? "  (coupée dans Ableton)" : ""));
+            db.setSelectedIndex(Math.max(0, drums.indexOf(m.pp.drum)));
+            db.addActionListener(e -> {
+                AlsProject.Track d = drums.get(db.getSelectedIndex());
+                if (d == m.pp.drum) return;
+                other[0] = trackKey(d);
+                java.awt.Window win = javax.swing.SwingUtilities.getWindowAncestor(p);
+                if (win != null) win.dispose();
+            });
+            dr.add(new JLabel("Ce projet a " + drums.size() + " pistes de batterie. Importer :"));
+            dr.add(db);
+            mid.add(dr, BorderLayout.NORTH);
+        }
+        mid.add(sp, BorderLayout.CENTER);
         StringBuilder head = new StringBuilder("<html><b>« " + m.pp.name + " »</b> → setlist « " + w.setlistName + " »<br>");
         head.append(String.format(Locale.FRENCH, "%d séquence(s), %s%s. ", m.s0.sequences.size(),
                 m.s0.arrangement.isEmpty() ? "mode session" : m.s0.arrangement.size() + " bloc(s)",
                 m.s0.clips.isEmpty() ? "" : ", piste audio"));
-        head.append("Pour chaque pad joué dans Ableton, la ligne JossLink proposée d'après les autres morceaux de la "
-                + "setlist : <b>un son déjà dans la setlist reprend sa ligne et ses réglages</b>, un son nouveau va sur "
-                + "une ligne libre. Change la colonne « Ligne JossLink » si besoin.");
+        head.append("<b>Un son déjà dans la setlist reprend sa ligne et ses réglages</b>, même si son volume ou sa coupe sont un peu "
+                + "différents dans ce projet. Un nouveau son garde son sample. Pour en changer, clique dans « Son joué » : "
+                + "« Setlist : … » prend le son de la setlist, « Garder … » celui de ce projet.");
         if (m.replace != null) head.append("<br><b>Remplace « ").append(Setlist.title(m.replace))
                 .append(" »</b> (l'ancienne version est sauvegardée sur ").append(Os.THE).append(").");
         head.append("</html>");
         JLabel hl = new JLabel(head.toString());
         hl.setPreferredSize(new Dimension(1060, 80));
         p.add(hl, BorderLayout.NORTH);
-        p.add(sp, BorderLayout.CENTER);
+        p.add(mid, BorderLayout.CENTER);
 
         JPanel south = new JPanel(new BorderLayout(4, 4));
         JPanel form = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
@@ -539,6 +694,12 @@ final class PrepImport {
         int c = JOptionPane.showOptionDialog(w.frame, p, "Ajouter depuis Ableton", JOptionPane.DEFAULT_OPTION,
                 JOptionPane.PLAIN_MESSAGE, null, o, o[0]);
         if (t.isEditing()) t.getCellEditor().stopCellEditing();
+        if (other[0] != null) {
+            PrepDevice.deleteTree(m.sounds);
+            w.work("Lecture de « " + other[0].substring(other[0].indexOf(' ') + 1) + " »…",
+                    () -> prepare(w, m.pp.als, m.replace, choices(m.pp), other[0]), imp -> dialog(w, imp));
+            return;
+        }
         if (c != 0) {
             PrepDevice.deleteTree(m.sounds);
             w.status.setText(" ");
@@ -583,6 +744,8 @@ final class PrepImport {
         try {
             boolean same = !m.reconvert; // autre mode d'import : nouvelle conversion
             for (int n : m.notes) if (m.choice[n] != m.prop[n]) same = false;
+            boolean[] take = new boolean[Kit.SIZE];
+            for (int n : m.notes) if (m.take[n] && m.choice[n] >= 0) take[m.choice[n]] = true;
             Song s;
             File sounds = m.sounds;
             if (same) { // le morceau converti, ses lignes déplacées comme proposé
@@ -620,13 +783,13 @@ final class PrepImport {
             Kit k = s.kit.copy();
             for (int r = 0; r < Kit.SIZE; r++) {
                 if (!m.ref.used(r)) continue;
-                if (h[r] == 0 || m.ref.id[r].equals(PrepHarmony.identity(s.kit, r, hash))) copyRow(m.ref.kit, r, k, r);
+                if (h[r] == 0 || take[r] || m.ref.id[r].equals(PrepHarmony.identity(s.kit, r, hash))) copyRow(m.ref.kit, r, k, r);
             }
             if (!m.ref.votes.isEmpty()) k.channel = m.ref.channel;
             if (m.ref.machine != null) { // la boîte à rythme de la setlist ; les lignes propres au morceau prennent ses notes par défaut
                 DrumMaps.Machine from = DrumMaps.machine(k.name), to = DrumMaps.machine(m.ref.machine);
                 for (int r = 0; r < Kit.SIZE; r++)
-                    if (!(m.ref.used(r) && (h[r] == 0 || m.ref.id[r].equals(PrepHarmony.identity(s.kit, r, hash))))
+                    if (!(m.ref.used(r) && (h[r] == 0 || take[r] || m.ref.id[r].equals(PrepHarmony.identity(s.kit, r, hash))))
                             && k.notes[r] == from.notes[r] && to.notes[r] >= 0) k.notes[r] = to.notes[r];
                 k.name = to.name;
             }
@@ -653,10 +816,12 @@ final class PrepImport {
             w.songs.put(rel, s);
             java.util.Properties src = sources(w.folder);   // pour pouvoir revenir sur ces choix plus tard
             if (m.replace != null && !m.replace.equals(rel)) {
-                src.remove(m.replace); src.remove(m.replace + ".choix"); src.remove(m.replace + ".protege");
+                src.remove(m.replace); src.remove(m.replace + ".choix"); src.remove(m.replace + ".protege"); src.remove(m.replace + ".piste");
             }
             src.setProperty(rel, m.pp.als.getAbsolutePath());
             src.setProperty(rel + ".choix", choices(m.pp));
+            if (m.pp.drums().size() > 1) src.setProperty(rel + ".piste", trackKey(m.pp.drum));
+            else src.remove(rel + ".piste");
             StringBuilder protRows = new StringBuilder(), protNames = new StringBuilder();
             boolean[] seen = new boolean[Kit.SIZE];
             for (int n : m.notes) {

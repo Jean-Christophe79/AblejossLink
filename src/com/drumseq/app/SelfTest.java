@@ -52,6 +52,13 @@ final class SelfTest {
             // ssh (MPC Live par le réseau) : seulement signalé, la MPC est facultative
             println("  · ssh (MPC Live) : " + (PrepSend.sshTool() != null ? PrepSend.sshTool() : "absent")
                     + (PrepSend.mpcKey().isFile() ? ", clé présente" : ", pas de clé MPC"));
+            // même enregistrement, à un autre volume et coupé autrement ; un autre son
+            File la = new File(tmp, "a.wav"), lb = new File(tmp, "b.wav"), lc = new File(tmp, "c.wav");
+            writeHit(la, 1, 0, 1);
+            writeHit(lb, 0.5, 180, 1);
+            writeHit(lc, 1, 0, 1.3);
+            double same = PrepListen.sameGain(PrepListen.read(la), PrepListen.read(lb)), not = PrepListen.sameGain(PrepListen.read(la), PrepListen.read(lc));
+            check("même sample à un autre volume", Math.abs(same - 6.02) < 0.1 && Double.isNaN(not), same + " dB");
             // audio : WAV 24 bits stéréo et AIFF 24 bits (gros-boutiste) → WAV 16 bits, découpé, au gain 0,5
             for (boolean aiff : new boolean[]{false, true}) {
                 File src = new File(tmp, aiff ? "test.aif" : "test.wav");
@@ -297,6 +304,23 @@ final class SelfTest {
         } finally {
             PrepDevice.deleteTree(dir);
         }
+    }
+
+    /** Un coup de tambour (WAV 16 bits mono), départ avancé de « skip » images. */
+    private static void writeHit(File f, double gain, int skip, double pitch) throws Exception {
+        int n = 20000;
+        byte[] b = new byte[2 * (n - skip)];
+        java.util.Random r = new java.util.Random(7);
+        double[] x = new double[n];
+        for (int i = 300; i < n; i++) x[i] = Math.exp(-i / 4000.0) * (0.8 * Math.sin(i * 0.02 * pitch) + 0.1 * r.nextGaussian());
+        for (int i = skip; i < n; i++) {
+            int v = (int) Math.round(Math.max(-1, Math.min(1, x[i] * gain)) * 32000);
+            b[2 * (i - skip)] = (byte) v;
+            b[2 * (i - skip) + 1] = (byte) (v >> 8);
+        }
+        javax.sound.sampled.AudioFormat af = new javax.sound.sampled.AudioFormat(44100, 16, 1, true, false);
+        javax.sound.sampled.AudioSystem.write(new javax.sound.sampled.AudioInputStream(new java.io.ByteArrayInputStream(b), af, n - skip),
+                javax.sound.sampled.AudioFileFormat.Type.WAVE, f);
     }
 
     /** Un morceau de la MPC → un projet Ableton : relu par le lecteur de projets Ableton de l'application. */
