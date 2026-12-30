@@ -263,6 +263,17 @@ final class SelfTest {
                 sl.songs.add("Set/0" + (k + 1) + "_M" + k);
                 songs.put("Set/0" + (k + 1) + "_M" + k, s);
             }
+            StringBuilder bad = new StringBuilder();
+            for (String t : new String[]{"Kick 707=A1", "BD01=A1", "Bassdrum 2=A1", "Grosse caisse=A1", "Kick 808=A14", "Snare 2=A2", "SD_606=A2", "Snare Verb=A15",
+                    "Hihat Closed 707=A3", "CHH=A3", "HH fermé=A3", "HH OPEN=A4", "OH 909=A4", "Charley ouvert=A4", "CLAP3=A5", "Side Stick=A6", "Rim 808=A6",
+                    "Tom 505 Low=A7", "Floor Tom=A7", "LowTom=A7", "Tom médium=A8", "Tom 505 Hi=A9", "Tom aigu=A9", "Crash 909=A10", "Ride Stick Edge=A11",
+                    "Cowbell Hi 505=A12", "Claves=A13", "Tambo Bang=A16", "China=B1", "Ride Bell=B2", "Splash=B4", "Bongo Hi C78=B9", "Bongo Low C78=B10",
+                    "Mid Conga=B11", "Hi Conga=B12", "Conga Low 505=B13", "Timbale=B14", "Lo Timbale=B15", "Agogo=B16", "fusil=", "Bass line HLM=", "Custom 3=", "Shaker="}) {
+                int[] at = PrepGroup.places(t.substring(0, t.indexOf('=')));
+                String got = at.length == 0 ? "" : PrepGroup.padName(at[0]);
+                if (!got.equals(t.substring(t.indexOf('=') + 1))) bad.append(t).append(" → ").append(got).append(" ; ");
+            }
+            check("groupe : places classiques", bad.length() == 0, bad.toString());
             PrepGroup.Plan p = PrepGroup.plan(f, sl, songs, PrepGroup.fresh("Essai"));
             check("groupe : plus de 64 sons refusés", p.error != null, "");
             p.items.get(1).send = false;
@@ -276,7 +287,7 @@ final class SelfTest {
                 if (s.label.equals("Snare live")) live = s;
             }
             check("groupe : un pad par son", p.error == null && once && p.sounds.get(0).pad == 0, p.sounds.size() + " sons");
-            check("groupe : autre snare, on demande", live != null && live.asked && live.pad >= PrepGroup.BANK, "");
+            check("groupe : autre snare, on demande", live != null && live.asked && live.pad == 14, "");
             if (live != null) p.answers.put(live.key, PrepGroup.REPLACE);
             PrepGroup.place(p);
             boolean both = true;

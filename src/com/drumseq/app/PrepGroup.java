@@ -122,23 +122,42 @@ final class PrepGroup {
 
     // ------------------------------------------------------------------ places
 
-    /** Place habituelle d'un son d'après son nom (comme grp::standardPad), -1 : pas reconnu. */
-    static int standardPad(String name) {
-        String n = name.toLowerCase(Locale.ROOT);
-        if (has(n, "hihat", "hi-hat", "hi hat", "charley") || n.startsWith("hh")) return has(n, "open", "ouvert") ? 3 : 2;
-        if (has(n, "bass line", "conga", "bongo", "timbal")) return -1;
-        if (has(n, "snare", "snr", "caisse claire")) return has(n, "verb", "snare 2") ? 14 : 1;
-        if (has(n, "kick", "kik", "grosse caisse")) return has(n, "long", "808") ? 13 : 0;
-        if (has(n, "rim", "sidestick")) return 5;
-        if (has(n, "clap")) return 4;
-        if (has(n, "tom")) return has(n, "hi", "aigu") ? 8 : has(n, "low", "grave") ? 6 : 7;
-        if (has(n, "crash")) return 9;
-        if (has(n, "ride")) return 10;
-        if (has(n, "cowbell")) return 11;
-        if (has(n, "claves")) return 12;
-        if (has(n, "tamb")) return 15;
-        return -1;
+    /**
+     * Places classiques d'un son d'après son nom, la meilleure d'abord ; vide : pas reconnu. Banque A : la batterie
+     * de la MPC ; banque B : les percussions General MIDI (DrumKit::standardName dans MPCSeq/core/kits.cpp).
+     */
+    static int[] places(String name) {
+        String n = " " + DrumSet.english(name).replace("bassdrum", "kick").replace("snr", "snare") + " ";
+        boolean hi = n.contains(" hi") || n.contains(" ht "), lo = has(n, " lo", "floor", " lt "), mid = has(n, " mid", " mt ");
+        if (has(n, "bass line", "bassline")) return at();
+        if (has(n, " hho ", "hihat open", "hi hat open")) return at(3);
+        if (n.contains("vibraslap")) return at(22);
+        String f = AlsImport.family(n);
+        if (f == null) return at();
+        switch (f) {
+            case "kick": return has(n, "long", "808") ? at(13, 0) : at(0, 13);
+            case "snare": return n.contains("verb") ? at(14, 1) : at(1, 14);
+            case "chat": return at(2);
+            case "ohat": return at(3);
+            case "clap": return at(4);
+            case "rim": return at(5);
+            case "crash": return n.contains("china") || n.contains("chinese") ? at(16) : n.contains("splash") ? at(19) : at(9, 21);
+            case "ride": return has(n, "bell", " cup ", "cloche") ? at(17) : at(10, 23);
+            case "cowbell": return at(11, 20);
+            case "clave": return at(12);
+            case "tamb": return at(15, 18);
+            case "bongo": return lo ? at(25) : hi ? at(24) : at(24, 25);
+            case "conga": return n.contains("mute") || mid ? at(26, 27) : lo ? at(28) : hi || n.contains("open") ? at(27, 26) : at(27, 28, 26);
+            case "timL": return at(30);
+            case "timH": return hi ? at(29) : at(29, 30);
+            case "agogo": return at(31);
+            default:
+        }
+        if (!f.startsWith("tom") || (n.contains("tom") && !n.matches(".* (hi|high|lo|low|mid|floor)?tom.*"))) return at();   // « Custom »
+        return lo ? at(6) : hi || n.contains(" tom 1 ") ? at(8) : mid ? at(7) : n.contains(" tom 3 ") ? at(6) : at(7, 6, 8);
     }
+
+    private static int[] at(int... p) { return p; }
 
     private static boolean has(String n, String... words) {
         for (String w : words) if (n.contains(w)) return true;
@@ -182,7 +201,9 @@ final class PrepGroup {
     static final class Sound {
         /** Empreinte du fichier, ou « origine N ». */
         String key, label, file = "";
-        int origin = -1, std, level, hits;
+        int origin = -1, std = -1, level, hits;
+        /** Ses places classiques ; std : la première qui lui revient. */
+        int[] places = {};
         final Set<Item> songs = new LinkedHashSet<>();
         /** Pad donné ; own : il y était déjà. */
         int pad = -1;
@@ -283,7 +304,10 @@ final class PrepGroup {
                     label = JossWin.sampleLabel(k.samples[r], k.names[r]);
                 } else {
                     origin = originForNote(k.notes[r]);
-                    if (origin < 0) origin = standardPad(k.names[r]);
+                    if (origin < 0) {   // un son d'origine n'existe que pour la banque A
+                        int[] q = places(k.names[r]);
+                        if (q.length > 0 && q[0] < BANK) origin = q[0];
+                    }
                     if (origin < 0) origin = 5;
                     key = "origine " + origin;
                     label = ORIGIN[origin];
@@ -297,8 +321,15 @@ final class PrepGroup {
                     s.origin = origin;
                     s.file = origin >= 0 ? "" : k.samples[r];
                     s.level = level;
-                    s.std = origin >= 0 ? origin : standardPad(s.label);
-                    if (s.std < 0 && origin < 0 && !has(s.label.toLowerCase(Locale.ROOT), "conga", "bongo", "timbal")) s.std = standardPad(k.names[r]);
+                    s.places = places(s.label);
+                    if (origin >= 0) {   // sa place à lui d'abord, puis l'autre de son instrument
+                        List<Integer> l = new ArrayList<>();
+                        l.add(origin);
+                        for (int q : s.places) if (q >= BANK) l.add(q);
+                        s.places = l.stream().mapToInt(Integer::intValue).toArray();
+                    }
+                    if (s.places.length == 0) s.places = places(k.names[r]);
+                    if (s.places.length > 0) s.std = s.places[0];
                     all.put(key, s);
                 } else if (s.level != level) s.levels = true;
                 s.songs.add(i);
@@ -318,7 +349,7 @@ final class PrepGroup {
         for (Sound s : all.values()) {   // déjà dans le DrumSet : même pad
             for (int n = 0; n < PADS && s.pad < 0; n++) {
                 Pad q = p.group.pads[n];
-                if (p.at[n] != null) continue;
+                if (p.at[n] != null || (s.origin >= 0 && n < BANK && !held[n])) continue;   // son d'origine que rien ne joue encore : les samples d'abord
                 if (s.origin >= 0 ? q.file.isEmpty() && q.origin == s.origin : !q.file.isEmpty() && q.file.equals(p.group.sounds.get(s.key))) {
                     s.pad = n;
                     s.own = true;
@@ -330,6 +361,12 @@ final class PrepGroup {
         // les sons les plus partagés d'abord : ce sont eux, les sons de base
         todo.sort((a, b) -> a.songs.size() != b.songs.size() ? b.songs.size() - a.songs.size() : b.hits - a.hits);
         List<Sound> aside = new ArrayList<>();
+        // « Kick 808 » va sur Kick long et « Snare Verb » sur Snare 2, sauf s'il n'y a pas d'autre kick ou d'autre snare
+        for (int[] v : new int[][]{{13, 0}, {14, 1}}) {
+            boolean main = held[v[1]] || p.at[v[1]] != null;
+            for (Sound s : todo) main |= s.std == v[1];
+            for (Sound s : todo) if (!main && s.origin < 0 && s.std == v[0]) { s.std = v[1]; main = true; }
+        }
         for (Sound s : todo) {
             if (s.std >= 0 && !held[s.std] && p.at[s.std] == null) { s.pad = s.std; p.at[s.std] = s; }
             else aside.add(s);
@@ -356,9 +393,18 @@ final class PrepGroup {
             s.pad = s.std;
             p.at[s.std] = s;
         }
+        for (Sound s : todo) {   // son d'origine resté chez lui : rien à changer dans le DrumSet
+            Pad q = s.pad < 0 ? null : p.group.pads[s.pad];
+            if (q != null && s.origin >= 0 && q.file.isEmpty() && q.origin == s.origin) s.own = true;
+        }
         int missing = 0;
-        for (Sound s : free) {
-            for (int n = BANK; n < PADS && s.pad < 0; n++) if (p.at[n] == null && !held[n] && !p.group.pads[n].used()) s.pad = n;
+        for (Sound s : free) {   // son autre place classique (« Crash 2 »…)
+            for (int n : s.places) if (s.pad < 0 && p.at[n] == null && !held[n]) { s.pad = n; p.at[n] = s; }
+        }
+        for (Sound s : free) {   // sinon banques C et D : les places de A et B restent pour les instruments à venir
+            if (s.pad >= 0) continue;
+            for (int n = 2 * BANK; n < PADS && s.pad < 0; n++) if (p.at[n] == null && !held[n] && !p.group.pads[n].used()) s.pad = n;
+            for (int n = BANK; n < 2 * BANK && s.pad < 0; n++) if (p.at[n] == null && !held[n] && !p.group.pads[n].used()) s.pad = n;
             for (int n = 0; n < BANK && s.pad < 0; n++) if (p.at[n] == null && !held[n]) s.pad = n;
             if (s.pad < 0) missing++;
             else p.at[s.pad] = s;
