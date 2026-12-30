@@ -81,14 +81,34 @@ final class PrepProject {
         if (drum == null) for (AlsProject.Track t : project.tracks) if (t.drum) { drum = t; break; }
         if (drum == null && !project.tracks.isEmpty()) drum = project.tracks.get(0);
         audio = null;
-        for (AlsProject.Track t : project.audioTracks) if (isAudioName(t.name)) { audio = t; break; }
+        // « AUDIO TRACK » d'abord ; sinon une piste qu'on entend : au nom approchant, ou juste après la batterie
+        for (AlsProject.Track t : project.audioTracks)
+            if (t.name.toUpperCase(Locale.ROOT).contains("AUDIO TRACK") && (audio == null || enabled(audio.arrangement) == 0)) audio = t;
+        if (!audioChoices().isEmpty() && off.isEmpty()) off.addAll(silent(als));
+        if (audio == null) for (AlsProject.Track t : project.audioTracks) if (isAudioName(t.name) && !off.contains(t.index)) { audio = t; break; }
         if (audio == null && drum != null) {
-            for (AlsProject.Track t : project.audioTracks) if (t.index == drum.index + 1) audio = t;
+            for (AlsProject.Track t : project.audioTracks) if (t.index == drum.index + 1 && !off.contains(t.index)) audio = t;
         }
         if (drum == null) error = "Aucune piste MIDI avec des clips dans ce projet.";
     }
 
-    /** Places des pistes coupées dans Ableton (elles, ou leur groupe) ; lu seulement s'il y a plusieurs batteries. */
+    /** Les pistes audio qui ont quelque chose dans l'arrangement. */
+    List<AlsProject.Track> audioChoices() {
+        List<AlsProject.Track> l = new ArrayList<>();
+        if (project != null) for (AlsProject.Track t : project.audioTracks) if (enabled(t.arrangement) > 0) l.add(t);
+        return l;
+    }
+
+    /** « « AUDIO TRACK » : 1 son, 2:42 ». */
+    String audioLabel(AlsProject.Track t) {
+        double beats = 0;
+        for (AlsProject.Clip c : t.arrangement) if (!c.disabled && c.end > c.start) beats += c.end - c.start;
+        int n = enabled(t.arrangement);
+        return "« " + t.name + " » : " + n + (n > 1 ? " sons, " : " son, ") + Song.time(beats * 60 / project.tempoExact)
+                + (off.contains(t.index) ? "  (coupée dans Ableton)" : "");
+    }
+
+    /** Places des pistes coupées dans Ableton (elles, ou leur groupe) ; lu s'il y a plusieurs batteries ou de l'audio. */
     final java.util.Set<Integer> off = new java.util.HashSet<>();
 
     /** Les pistes de batterie du projet : un Drum Rack et des clips. */

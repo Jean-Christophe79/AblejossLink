@@ -43,14 +43,72 @@ final class Sounds {
         for (int k = 1; ; k++) {
             String name = base + (k > 1 ? " " + k : "") + ext, other = taken.apply(name);
             File f = new File(dir, name);
-            if (other != null && !other.equals(h)) continue;
             if (f.isFile()) {
-                if (h.equals(PrepHarmony.md5(f))) return name;
+                if (sameAudio(f, made) && (other == null || other.equals(PrepHarmony.md5(f)))) return name;
                 continue;
             }
+            if (other != null && !other.equals(h)) continue;
             PrepDevice.copy(made, f);
             return name;
         }
+    }
+
+    /**
+     * Le même son : le même fichier, ou deux FLAC du même contenu. L'outil du Mac n'écrit pas deux fois le même FLAC
+     * pour un même son ; l'empreinte du son lui-même est dans l'en-tête du fichier.
+     */
+    static boolean sameAudio(File a, File b) {
+        String x = flacAudio(a);
+        if (x != null && x.equals(flacAudio(b))) return true;
+        String h = PrepHarmony.md5(a);
+        return h != null && h.equals(PrepHarmony.md5(b));
+    }
+
+    /** Format, durée et empreinte du son, lus dans l'en-tête d'un FLAC ; null : pas un FLAC, ou empreinte absente. */
+    private static String flacAudio(File f) {
+        byte[] h = new byte[42];
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
+            in.readFully(h);
+        } catch (java.io.IOException e) {
+            return null;
+        }
+        if (h[0] != 'f' || h[1] != 'L' || h[2] != 'a' || h[3] != 'C' || (h[4] & 127) != 0) return null;
+        StringBuilder b = new StringBuilder();
+        int sum = 0;
+        for (int i = 18; i < 42; i++) {
+            b.append(String.format("%02x", h[i]));
+            if (i >= 26) sum |= h[i];
+        }
+        return sum == 0 ? null : b.toString();
+    }
+
+    /** Les sons de « made » que le dossier « sons » a déjà, même sous un autre nom : le morceau prend le fichier du dossier. */
+    static void reuse(Song s, File made, File sons) throws Exception {
+        File[] have = sons.listFiles((d, n) -> !n.startsWith(".") && n.endsWith(PrepExport.AUDIO_EXT));
+        if (have == null) return;
+        java.util.Arrays.sort(have, (a, b) -> {   // « Kick » plutôt que « Kick 2 »
+            int c = Integer.compare(a.getName().length(), b.getName().length());
+            return c != 0 ? c : a.getName().compareTo(b.getName());
+        });
+        Map<String, File> known = new HashMap<>();
+        for (File f : have) {
+            String a = flacAudio(f);
+            if (a != null) known.putIfAbsent(a, f);
+        }
+        Map<String, String> names = new HashMap<>();
+        for (String n : PrepDevice.soundsOf(s)) {
+            File m = new File(made, n), same = new File(sons, n);
+            String a = m.isFile() ? flacAudio(m) : null;
+            File k = a == null ? null : a.equals(flacAudio(same)) ? same : known.get(a);
+            if (k == null) continue;
+            if (!k.getName().equals(n)) {
+                if (new File(made, k.getName()).isFile()) continue;   // ce nom sert déjà à un autre son du morceau
+                Files.delete(m.toPath());
+                names.put(n, k.getName());
+            }
+            PrepDevice.copy(k, new File(made, k.getName()));
+        }
+        rename(s, names);
     }
 
     /** Change les noms de fichiers dans le morceau (kit, kits des séquences, piste audio). */

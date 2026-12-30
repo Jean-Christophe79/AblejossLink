@@ -336,7 +336,7 @@ final class PrepDrumSet {
     private static String esc(String s) { return s.replace("&", "&amp;").replace("<", "&lt;"); }
 
     /** Écoute d'un son : celui de l'appli Mac (tous les formats), sinon Java (WAV et AIFF). */
-    private static final class Player {
+    static final class Player {
         private Process proc;
         private javax.sound.sampled.Clip clip;
 
@@ -354,6 +354,8 @@ final class PrepDrumSet {
                 java.awt.Toolkit.getDefaultToolkit().beep();
             }
         }
+
+        boolean playing() { return proc != null && proc.isAlive() || clip != null && clip.isRunning(); }
 
         void stop() {
             if (proc != null) proc.destroy();

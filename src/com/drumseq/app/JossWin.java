@@ -61,6 +61,11 @@ final class JossWin {
     private final JList<String> list = new JList<>(listModel);
     private final JLabel title = new JLabel(" ");
     private final JLabel info = new JLabel(" ");
+    /** La piste audio du morceau choisi : ses sons, et le bouton pour les écouter. */
+    private final JPanel audioLine = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+    private final JLabel audioText = new JLabel();
+    private final JButton audioPlay = new JButton("▶ Écouter");
+    private final PrepDrumSet.Player player = new PrepDrumSet.Player();
     final JLabel status = new JLabel(" ");
     private final JCheckBox usedOnly = new JCheckBox("Lignes jouées seulement", true);
     private final JCheckBox allSongs = new JCheckBox("Changer aussi les autres morceaux de la setlist", true);
@@ -194,7 +199,15 @@ final class JossWin {
         JPanel head = new JPanel(new BorderLayout(4, 2));
         title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
         head.add(title, BorderLayout.NORTH);
-        head.add(info, BorderLayout.CENTER);
+        JPanel infos = new JPanel(new BorderLayout());
+        infos.add(info, BorderLayout.NORTH);
+        audioLine.add(audioText);
+        audioLine.add(audioPlay);
+        infos.add(audioLine, BorderLayout.SOUTH);
+        head.add(infos, BorderLayout.CENTER);
+        audioPlay.addActionListener(e -> listen());
+        new javax.swing.Timer(400, e -> audioPlay.setText(player.playing() ? "■ Arrêter" : "▶ Écouter")).start();
+        Runtime.getRuntime().addShutdownHook(new Thread(player::stop));
         JPanel opts = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
         opts.add(usedOnly);
         allSongs.setToolTipText("Un réglage changé (nom, note, joué par…) va aussi dans les autres morceaux, sur la même "
@@ -716,6 +729,7 @@ final class JossWin {
 
     private void select(String rel) {
         if (table.isEditing()) table.getCellEditor().stopCellEditing();
+        if (!java.util.Objects.equals(cur, rel)) player.stop();
         cur = rel;
         song = rel == null ? null : songs.get(rel);
         protRows = PrepImport.protectedRows(folder, rel);
@@ -727,12 +741,59 @@ final class JossWin {
             title.setText(Setlist.title(rel));
             int used = 0;
             for (int h : PrepHarmony.hits(song)) if (h > 0) used++;
-            info.setText(String.format(Locale.FRENCH, "%d BPM · %d séquence(s) · %s · %d instrument(s) joué(s)%s · canal MIDI %d · " + DrumMaps.machine(song.kit.name).name,
+            info.setText(String.format(Locale.FRENCH, "%d BPM · %d séquence(s) · %s · %d instrument(s) joué(s) · canal MIDI %d · " + DrumMaps.machine(song.kit.name).name,
                     song.bpm, song.sequences.size(), song.arrangement.isEmpty() ? "mode session"
                             : song.arrangement.size() + " bloc(s) d'arrangement", used,
-                    song.clips.isEmpty() ? "" : " · piste audio", song.kit.channel));
+                    song.kit.channel));
         }
+        audioText.setText(song == null ? " " : audioText(song));
+        audioPlay.setVisible(Os.MAC && song != null && !song.clips.isEmpty());
         model.refresh();
+    }
+
+    /** « ♪ Piste audio : Utopie (2:42), dès le début du morceau ». */
+    private String audioText(Song s) {
+        if (s.clips.isEmpty()) return "♪ Pas de piste audio";
+        StringBuilder b = new StringBuilder("♪ Piste audio : ");
+        for (int i = 0; i < s.clips.size() && i < 3; i++) {
+            Song.AudioClip c = s.clips.get(i);
+            File f = new File(folder.sons(), c.file);
+            double len = seconds(f);
+            b.append(i > 0 ? " ; " : "").append(c.file.replaceAll("\\.[^.]*$", ""));
+            if (!f.isFile()) b.append(" (⚠ fichier absent)");
+            else if (len > 0) b.append(" (").append(Song.time(len)).append(")");
+            b.append(c.start == 0 ? ", dès le début du morceau" : ", à " + Song.time(s.seconds(c.start)));
+        }
+        if (s.clips.size() > 3) b.append(" ; et ").append(s.clips.size() - 3).append(" autre(s)");
+        return b.append("   ").toString();
+    }
+
+    /** Durée d'un fichier FLAC, d'après son en-tête (0 : inconnue). */
+    static double seconds(File f) {
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(f))) {
+            byte[] h = new byte[26];
+            in.readFully(h);
+            if (h[0] != 'f' || h[1] != 'L' || h[2] != 'a' || h[3] != 'C' || (h[4] & 127) != 0) return 0;
+            int rate = (h[18] & 255) << 12 | (h[19] & 255) << 4 | (h[20] & 255) >> 4;
+            long n = (long) (h[21] & 15) << 32 | (h[22] & 255L) << 24 | (h[23] & 255) << 16 | (h[24] & 255) << 8 | h[25] & 255;
+            return rate == 0 ? 0 : n / (double) rate;
+        } catch (java.io.IOException e) {
+            return 0;
+        }
+    }
+
+    /** Écoute la piste audio (un menu s'il y a plusieurs sons) ; un second clic l'arrête. */
+    private void listen() {
+        if (player.playing()) { player.stop(); return; }
+        if (song == null || song.clips.isEmpty()) return;
+        if (song.clips.size() == 1) { player.play(new File(folder.sons(), song.clips.get(0).file)); return; }
+        javax.swing.JPopupMenu pm = new javax.swing.JPopupMenu();
+        for (Song.AudioClip c : song.clips) {
+            javax.swing.JMenuItem it = new javax.swing.JMenuItem(Song.time(song.seconds(c.start)) + "  " + c.file.replaceAll("\\.[^.]*$", ""));
+            it.addActionListener(e -> player.play(new File(folder.sons(), c.file)));
+            pm.add(it);
+        }
+        pm.show(audioPlay, 0, audioPlay.getHeight());
     }
 
     /** Identité du son de la ligne r d'un morceau (contenu du sample, sinon note, sinon nom). */

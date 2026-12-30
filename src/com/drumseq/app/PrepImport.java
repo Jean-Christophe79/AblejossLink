@@ -176,7 +176,7 @@ final class PrepImport {
     /** Le morceau a été renommé : son origine suit. */
     static void renamed(JossFolder f, String from, String to) {
         java.util.Properties p = sources(f);
-        for (String k : new String[]{"", ".choix", ".protege", ".piste"}) {
+        for (String k : new String[]{"", ".choix", ".protege", ".piste", ".son"}) {
             String v = p.getProperty(from + k);
             if (v == null) continue;
             p.remove(from + k);
@@ -259,7 +259,7 @@ final class PrepImport {
         final File f = als;
         final String c = p.getProperty(rel + ".choix");
         w.work("Lecture de « " + f.getName() + " »…", () -> {
-            return prepare(w, f, rel, c, p.getProperty(rel + ".piste"));
+            return prepare(w, f, rel, c, p.getProperty(rel + ".piste"), p.getProperty(rel + ".son"));
         }, imp -> dialog(w, imp));
     }
 
@@ -285,25 +285,37 @@ final class PrepImport {
     }
 
     /** Conversion, puis proposition de ligne pour chaque pad d'après la setlist. */
-    static Imp prepare(JossWin w, File als, String replace) throws Exception { return prepare(w, als, replace, null, null); }
+    static Imp prepare(JossWin w, File als, String replace) throws Exception { return prepare(w, als, replace, null, null, null); }
 
     /** Une piste du projet : sa place et son nom. */
     static String trackKey(AlsProject.Track t) { return t.index + " " + t.name; }
 
-    /** track : la piste de batterie voulue (trackKey), null : celle qu'on entend dans Ableton. */
-    static Imp prepare(JossWin w, File als, String replace, String choix, String track) throws Exception {
+    private static final String NO_AUDIO = "-";
+
+    private static String audioKey(PrepProject pp) { return pp.audio == null ? NO_AUDIO : trackKey(pp.audio); }
+
+    /** La piste voulue (trackKey) ; à défaut une piste du même nom (elle a bougé dans le projet) ; null : aucune. */
+    private static AlsProject.Track find(List<AlsProject.Track> l, String key) {
+        for (AlsProject.Track t : l) if (trackKey(t).equals(key)) return t;
+        for (AlsProject.Track t : l) if (t.name.equals(key.substring(key.indexOf(' ') + 1))) return t;
+        return null;
+    }
+
+    /**
+     * track : la piste de batterie voulue (trackKey), null : celle qu'on entend dans Ableton.
+     * son : la piste audio voulue (NO_AUDIO : aucune), null : « AUDIO TRACK ».
+     */
+    static Imp prepare(JossWin w, File als, String replace, String choix, String track, String son) throws Exception {
         Imp m = new Imp();
         m.pp = new PrepProject(als);
         m.pp.analyze();
         if (m.pp.error != null) throw new Exception(m.pp.error);
-        AlsProject.Track named = null, exact = null;
-        if (track != null) for (AlsProject.Track t : m.pp.drums()) {
-            if (trackKey(t).equals(track)) exact = t;
-            else if (named == null && t.name.equals(track.substring(track.indexOf(' ') + 1))) named = t;
-        }
-        if (exact != null || named != null) m.pp.drum = exact != null ? exact : named;
+        AlsProject.Track want0 = track == null ? null : find(m.pp.drums(), track);
+        if (want0 != null) m.pp.drum = want0;
+        if (NO_AUDIO.equals(son)) m.pp.audio = null;
+        else if (son != null && find(m.pp.audioChoices(), son) != null) m.pp.audio = find(m.pp.audioChoices(), son);
         StringBuilder bad = new StringBuilder();
-        for (String l : m.pp.report()) if (l.startsWith("✗")) bad.append(l).append('\n');
+        for (String l : m.pp.report()) if (l.startsWith("✗") && !l.startsWith("✗ Fichier introuvable")) bad.append(l).append('\n');
         if (bad.length() > 0) throw new Exception("« " + m.pp.name + " » n'est pas convertible :\n" + bad
                 + "\nOuvre-le dans « Créer une setlist depuis un dossier Ableton… » pour choisir ses pistes.");
         Prep core = w.core();
@@ -332,6 +344,7 @@ final class PrepImport {
         m.sounds = Files.createTempDirectory("ablejoss-import").toFile();
         m.row0 = m.pp.rowOfNote();
         m.s0 = PrepExport.build(m.pp, m.row0, m.pp.useSample, m.sounds, w.folder::soundMd5, m.warn);
+        Sounds.reuse(m.s0, m.sounds, w.folder.sons());
         m.warn.removeIf(x -> x.contains("sample protégé de la bibliothèque"));   // déjà dit dans le tableau, pad par pad
         final File snd = m.sounds;
         final JossFolder folder = w.folder;
@@ -613,8 +626,7 @@ final class PrepImport {
         mid.add(sp, BorderLayout.CENTER);
         StringBuilder head = new StringBuilder("<html><b>« " + m.pp.name + " »</b> → setlist « " + w.setlistName + " »<br>");
         head.append(String.format(Locale.FRENCH, "%d séquence(s), %s%s. ", m.s0.sequences.size(),
-                m.s0.arrangement.isEmpty() ? "mode session" : m.s0.arrangement.size() + " bloc(s)",
-                m.s0.clips.isEmpty() ? "" : ", piste audio"));
+                m.s0.arrangement.isEmpty() ? "mode session" : m.s0.arrangement.size() + " bloc(s)", ""));
         head.append("<b>Un son déjà dans la setlist reprend sa ligne et ses réglages</b>, même si son volume ou sa coupe sont un peu "
                 + "différents dans ce projet. Un nouveau son garde son sample. Pour en changer, clique dans « Son joué » : "
                 + "« Setlist : … » prend le son de la setlist, « Garder … » celui de ce projet.");
@@ -659,6 +671,22 @@ final class PrepImport {
         arrBox.setEnabled(hasArr && hasSes);
         sesBox.setEnabled(hasArr && hasSes);
         howBox.setEnabled(arrBox.isSelected());
+        // la piste audio (sons et effets sur tout le morceau) : elle suit l'arrangement
+        List<AlsProject.Track> sounds = m.pp.audioChoices();
+        JComboBox<String> audioBox = new JComboBox<>();
+        audioBox.setName("audio");
+        audioBox.addItem(sounds.isEmpty() ? "aucune dans l'arrangement de ce projet" : "— aucune —");
+        for (AlsProject.Track a : sounds) audioBox.addItem(m.pp.audioLabel(a));
+        audioBox.setSelectedIndex(1 + sounds.indexOf(m.pp.audio));
+        JLabel audioNote = new JLabel();
+        Runnable audioOn = () -> {
+            boolean whole = arrBox.isSelected() && howBox.getSelectedIndex() != 3;
+            audioBox.setEnabled(whole && !sounds.isEmpty());
+            audioNote.setText(whole || sounds.isEmpty() ? "" : "(seulement avec le morceau complet)");
+        };
+        howBox.addActionListener(e -> audioOn.run());
+        arrBox.addItemListener(e -> audioOn.run());
+        audioOn.run();
         // toujours au moins l'un des deux
         arrBox.addActionListener(e -> {
             if (!arrBox.isSelected() && !sesBox.isSelected()) sesBox.setSelected(true);
@@ -677,7 +705,12 @@ final class PrepImport {
         sesRow.add(new JLabel("                 "));
         sesRow.add(sesBox);
         if (!hasSes) sesRow.add(new JLabel("(pas de clip en Session)"));
+        JPanel audioRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        audioRow.add(new JLabel("Piste audio :"));
+        audioRow.add(audioBox);
+        audioRow.add(audioNote);
         howRow.add(arrRow);
+        howRow.add(audioRow);
         howRow.add(sesRow);
         south.add(howRow, BorderLayout.SOUTH);
         south.add(form, BorderLayout.NORTH);
@@ -697,7 +730,7 @@ final class PrepImport {
         if (other[0] != null) {
             PrepDevice.deleteTree(m.sounds);
             w.work("Lecture de « " + other[0].substring(other[0].indexOf(' ') + 1) + " »…",
-                    () -> prepare(w, m.pp.als, m.replace, choices(m.pp), other[0]), imp -> dialog(w, imp));
+                    () -> prepare(w, m.pp.als, m.replace, choices(m.pp), other[0], audioKey(m.pp)), imp -> dialog(w, imp));
             return;
         }
         if (c != 0) {
@@ -725,6 +758,11 @@ final class PrepImport {
         if (hasArr && hasSes && (arrBox.isSelected() != m.pp.withArrangement || sesBox.isSelected() != m.pp.withSession)) {
             m.pp.withArrangement = arrBox.isSelected();
             m.pp.withSession = sesBox.isSelected();
+            m.reconvert = true;
+        }
+        AlsProject.Track a1 = audioBox.getSelectedIndex() <= 0 ? null : sounds.get(audioBox.getSelectedIndex() - 1);
+        if (!sounds.isEmpty() && a1 != m.pp.audio) {
+            m.pp.audio = a1;
             m.reconvert = true;
         }
         final int pos = where.getSelectedIndex();
@@ -772,6 +810,7 @@ final class PrepImport {
                 m.sounds = sounds;
                 List<String> warn = new ArrayList<>();
                 s = PrepExport.build(m.pp, m.pp.rowOfNote(), m.pp.useSample, sounds, w.folder::soundMd5, warn);
+                Sounds.reuse(s, sounds, w.folder.sons());
             }
             // réglages de la setlist sur les lignes qui jouent le même son, et sur les lignes que ce morceau ne joue pas
             final File snd = sounds;
@@ -816,12 +855,13 @@ final class PrepImport {
             w.songs.put(rel, s);
             java.util.Properties src = sources(w.folder);   // pour pouvoir revenir sur ces choix plus tard
             if (m.replace != null && !m.replace.equals(rel)) {
-                src.remove(m.replace); src.remove(m.replace + ".choix"); src.remove(m.replace + ".protege"); src.remove(m.replace + ".piste");
+                src.remove(m.replace); src.remove(m.replace + ".choix"); src.remove(m.replace + ".protege"); src.remove(m.replace + ".piste"); src.remove(m.replace + ".son");
             }
             src.setProperty(rel, m.pp.als.getAbsolutePath());
             src.setProperty(rel + ".choix", choices(m.pp));
             if (m.pp.drums().size() > 1) src.setProperty(rel + ".piste", trackKey(m.pp.drum));
             else src.remove(rel + ".piste");
+            src.setProperty(rel + ".son", audioKey(m.pp));
             StringBuilder protRows = new StringBuilder(), protNames = new StringBuilder();
             boolean[] seen = new boolean[Kit.SIZE];
             for (int n : m.notes) {

@@ -59,6 +59,18 @@ final class SelfTest {
             writeHit(lc, 1, 0, 1.3);
             double same = PrepListen.sameGain(PrepListen.read(la), PrepListen.read(lb)), not = PrepListen.sameGain(PrepListen.read(la), PrepListen.read(lc));
             check("même sample à un autre volume", Math.abs(same - 6.02) < 0.1 && Double.isNaN(not), same + " dB");
+            if (Os.MAC) {   // le même son dans deux FLAC différents (blocs d'une autre taille) : un seul son, pas « … 2 »
+                File f1 = new File(tmp, "vol1.flac"), f2 = new File(tmp, "vol2.flac"), f3 = new File(tmp, "vol3.flac"), box = new File(tmp, "Sons FLAC");
+                PrepExport.convert(la, 0, 1, f1, 1);
+                PrepExport.convert(lc, 0, 1, f3, 1);
+                byte[] raw = Files.readAllBytes(f1.toPath());
+                raw[raw.length - 1] ^= 1;   // autre fichier, même en-tête
+                Files.write(f2.toPath(), raw);
+                box.mkdirs();
+                String x1 = Sounds.place(f1, "Ride", ".flac", box, n -> null), x2 = Sounds.place(f2, "Ride", ".flac", box, n -> null),
+                        x3 = Sounds.place(f3, "Ride", ".flac", box, n -> null);
+                check("même son, fichier FLAC différent", x1.equals("Ride.flac") && x2.equals(x1) && x3.equals("Ride 2.flac"), x1 + ", " + x2 + ", " + x3);
+            }
             // audio : WAV 24 bits stéréo et AIFF 24 bits (gros-boutiste) → WAV 16 bits, découpé, au gain 0,5
             for (boolean aiff : new boolean[]{false, true}) {
                 File src = new File(tmp, aiff ? "test.aif" : "test.wav");
